@@ -1,0 +1,119 @@
+use async_trait::async_trait;
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use crate::error::AppError;
+use crate::wg::{InterfaceLinkState, PeerRuntimeStats, WgInterfaceSpec, WgPeerSpec, WireGuardDriver};
+
+#[derive(Debug, Default)]
+struct MockState {
+    configured: bool,
+    up: bool,
+    listen_port: u16,
+    address_cidr: String,
+    peers: HashMap<String, WgPeerSpec>,
+    stats: HashMap<String, PeerRuntimeStats>,
+    last_conf: String,
+}
+
+#[derive(Debug, Default)]
+pub struct MockWireGuardDriver {
+    state: Mutex<MockState>,
+}
+
+impl MockWireGuardDriver {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn last_written_conf(&self) -> String {
+        self.state.lock().unwrap().last_conf.clone()
+    }
+
+    pub fn active_peer_keys(&self) -> Vec<String> {
+        self.state.lock().unwrap().peers.keys().cloned().collect()
+    }
+
+    pub fn set_mock_peer_stats(&self, public_key: &str, stats: PeerRuntimeStats) {
+        self.state
+            .lock()
+            .unwrap()
+            .stats
+            .insert(public_key.to_string(), stats);
+    }
+}
+
+#[async_trait]
+impl WireGuardDriver for MockWireGuardDriver {
+    async fn interface_state(&self, _ifname: &str) -> Result<InterfaceLinkState, AppError> {
+        let state = self.state.lock().unwrap();
+        if !state.configured {
+            Ok(InterfaceLinkState::Unconfigured)
+        } else if state.up {
+            Ok(InterfaceLinkState::Up)
+        } else {
+            Ok(InterfaceLinkState::Down)
+        }
+    }
+
+    async fn rebuild_interface(
+        &self,
+        iface: &WgInterfaceSpec,
+        enabled_peers: &[WgPeerSpec],
+        rendered_conf: &str,
+    ) -> Result<(), AppError> {
+        let mut state = self.state.lock().unwrap();
+        state.configured = true;
+        state.up = true;
+        state.listen_port = iface.listen_port;
+        state.address_cidr = iface.address_cidr.clone();
+        state.peers.clear();
+        for peer in enabled_peers {
+            state.peers.insert(peer.public_key.clone(), peer.clone());
+        }
+        state.last_conf = rendered_conf.to_string();
+        Ok(())
+    }
+
+    async fn update_interface(
+        &self,
+        iface: &WgInterfaceSpec,
+        enabled_peers: &[WgPeerSpec],
+        rendered_conf: &str,
+    ) -> Result<(), AppError> {
+        self.rebuild_interface(iface, enabled_peers, rendered_conf)
+            .await
+    }
+
+    async fn upsert_peer(
+        &self,
+        _ifname: &str,
+        peer: &WgPeerSpec,
+        rendered_conf: &str,
+    ) -> Result<(), AppError> {
+        let mut state = self.state.lock().unwrap();
+        state.peers.insert(peer.public_key.clone(), peer.clone());
+        state.last_conf = rendered_conf.to_string();
+        Ok(())
+    }
+
+    async fn remove_peer(
+        &self,
+        _ifname: &str,
+        public_key: &str,
+        rendered_conf: &str,
+    ) -> Result<(), AppError> {
+        let mut state = self.state.lock().unwrap();
+        state.peers.remove(public_key);
+        state.last_conf = rendered_conf.to_string();
+        Ok(())
+    }
+
+    async fn peer_stats(
+        &self,
+        _ifname: &str,
+    ) -> Result<HashMap<String, PeerRuntimeStats>, AppError> {
+        let state = self.state.lock().unwrap();
+        Ok(state.stats.clone())
+    }
+}

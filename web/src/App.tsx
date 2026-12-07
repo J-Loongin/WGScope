@@ -1,0 +1,252 @@
+import { ClipboardList, LayoutDashboard, LogOut, ServerCog, Shield, Users } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { api, setUnauthorizedHandler } from "./api/client.ts";
+import type { AuthStatusResponse, DriverMode, OverviewResponse } from "./api/types.ts";
+import { AuditLogsPage } from "./components/AuditLogsPage.tsx";
+import { AuthGate } from "./components/AuthGate.tsx";
+import { InterfaceSettingsPage } from "./components/InterfaceSettingsPage.tsx";
+import { OverviewPage } from "./components/OverviewPage.tsx";
+import { PeersPage } from "./components/PeersPage.tsx";
+import { DriverModeBadge, InterfaceStateBadge } from "./components/StatusBadges.tsx";
+
+type NavTab = "overview" | "peers" | "interface" | "audit";
+
+export function App() {
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [driverMode, setDriverMode] = useState<DriverMode | null>(null);
+  const [version, setVersion] = useState<string | null>(null);
+  const [overviewMeta, setOverviewMeta] = useState<OverviewResponse | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const refreshOverviewMeta = useCallback(async () => {
+    try {
+      const ov = await api.getOverview();
+      setOverviewMeta(ov);
+      setDriverMode(ov.driver_mode);
+    } catch {
+      // Handled by unauthorized handler or individual page views
+    }
+  }, []);
+
+  const bootstrap = useCallback(async () => {
+    setBootError(null);
+    try {
+      const [status, health] = await Promise.all([
+        api.getAuthStatus(),
+        api.getHealth().catch(() => null),
+      ]);
+      setAuthStatus(status);
+      if (health) {
+        setDriverMode(health.mode);
+        setVersion(health.version);
+      }
+      if (status.initialized && status.authenticated) {
+        void refreshOverviewMeta();
+      }
+    } catch {
+      setBootError("Unable to reach WGScope API server.");
+    }
+  }, [refreshOverviewMeta]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthStatus((prev) =>
+        prev
+          ? { ...prev, authenticated: false, username: null }
+          : { initialized: true, authenticated: false, username: null },
+      );
+      setOverviewMeta(null);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await api.logout();
+    } catch {
+      // Clear local auth state even if session already expired
+    } finally {
+      setLoggingOut(false);
+      setOverviewMeta(null);
+      setAuthStatus((prev) => ({
+        initialized: prev?.initialized ?? true,
+        authenticated: false,
+        username: null,
+      }));
+    }
+  }
+
+  if (bootError) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-zinc-950 px-4 text-center">
+        <div className="max-w-md rounded-xl border border-rose-500/30 bg-zinc-900 p-6">
+          <h1 className="text-base font-semibold text-zinc-100">Connection Error</h1>
+          <p className="mt-2 text-xs text-zinc-400">{bootError}</p>
+          <button
+            type="button"
+            onClick={() => void bootstrap()}
+            className="mt-4 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authStatus) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-zinc-950 text-xs text-zinc-400">
+        Connecting to WGScope...
+      </div>
+    );
+  }
+
+  if (!authStatus.initialized || !authStatus.authenticated) {
+    return (
+      <AuthGate
+        initialized={authStatus.initialized}
+        driverMode={driverMode}
+        onAuthenticated={(username) => {
+          setAuthStatus({
+            initialized: true,
+            authenticated: true,
+            username,
+          });
+          setActiveTab("overview");
+          void refreshOverviewMeta();
+        }}
+      />
+    );
+  }
+
+  const navItems: {
+    id: NavTab;
+    label: string;
+    icon: typeof LayoutDashboard;
+  }[] = [
+    { id: "overview", label: "Overview", icon: LayoutDashboard },
+    { id: "peers", label: "Peers", icon: Users },
+    { id: "interface", label: "Interface & Settings", icon: ServerCog },
+    { id: "audit", label: "Audit Logs", icon: ClipboardList },
+  ];
+
+  const interfaceConfigured = overviewMeta?.interface.configured ?? false;
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 lg:flex">
+      {/* Sidebar */}
+      <aside className="flex w-full flex-col border-b border-zinc-800 bg-zinc-900/60 lg:min-h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
+        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10">
+              <Shield className="h-4 w-4 text-emerald-400" />
+            </div>
+            <div>
+              <div className="text-sm font-semibold tracking-tight text-zinc-100">WGScope</div>
+              <div className="font-mono text-[10px] text-zinc-500">
+                {version ? `v${version}` : "Control Plane"}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            disabled={loggingOut}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 lg:hidden"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Logout
+          </button>
+        </div>
+
+        <nav className="flex gap-1 overflow-x-auto p-3 lg:flex-1 lg:flex-col">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
+                  active
+                    ? "border border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                    : "border border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                }`}
+              >
+                <Icon className={`h-4 w-4 ${active ? "text-emerald-400" : "text-zinc-500"}`} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="hidden border-t border-zinc-800 p-4 lg:block">
+          <div className="mb-3 space-y-2 rounded-lg border border-zinc-800/90 bg-zinc-950/70 p-3">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-xs text-zinc-400">wg0</span>
+              {overviewMeta ? (
+                <InterfaceStateBadge state={overviewMeta.interface.state} />
+              ) : (
+                <span className="font-mono text-[11px] text-zinc-500">...</span>
+              )}
+            </div>
+            {driverMode && (
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-[11px] text-zinc-500">Mode</span>
+                <DriverModeBadge mode={driverMode} />
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500">Operator</div>
+              <div className="truncate font-mono text-xs font-medium text-zinc-200">
+                {authStatus.username ?? "admin"}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              disabled={loggingOut}
+              title="Sign out"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800 disabled:opacity-50"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Logout
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="min-w-0 flex-1">
+        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {activeTab === "overview" && (
+            <OverviewPage onNavigate={setActiveTab} onDriverModeDetected={setDriverMode} />
+          )}
+          {activeTab === "peers" && (
+            <PeersPage
+              interfaceConfigured={interfaceConfigured}
+              onNavigateToInterface={() => setActiveTab("interface")}
+            />
+          )}
+          {activeTab === "interface" && (
+            <InterfaceSettingsPage onInterfaceUpdated={() => void refreshOverviewMeta()} />
+          )}
+          {activeTab === "audit" && <AuditLogsPage />}
+        </div>
+      </main>
+    </div>
+  );
+}

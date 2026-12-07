@@ -1,0 +1,26 @@
+[Unit]
+Description=WGScope WireGuard Management Daemon
+Documentation=https://github.com/wgscope/wgscope
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/wgscoped serve --listen 127.0.0.1:8080 --db /var/lib/wgscope/wgscope.db --wg-conf /etc/wireguard/wg0.conf
+Restart=on-failure
+RestartSec=5s
+
+# Required for Netlink WireGuard configuration, ip link/addr, and nftables
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+
+StateDirectory=wgscope
+ConfigurationDirectory=wireguard
+ReadWritePaths=/var/lib/wgscope /etc/wireguard
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

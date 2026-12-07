@@ -1,0 +1,263 @@
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use serde::Serialize;
+use sqlx::{
+    FromRow, SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
+};
+use std::path::Path;
+use std::time::Duration as StdDuration;
+
+use crate::error::AppError;
+
+pub fn now_utc() -> DateTime<Utc> {
+    Utc::now()
+}
+
+pub fn format_utc(dt: DateTime<Utc>) -> String {
+    dt.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+pub fn now_utc_iso() -> String {
+    format_utc(now_utc())
+}
+
+pub async fn init_db(db_path: &Path) -> Result<SqlitePool, AppError> {
+    if let Some(parent) = db_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            tokio::fs::create_dir_all(parent).await.map_err(|e| {
+                AppError::internal(format!("Failed to create database directory: {e}"))
+            })?;
+        }
+    }
+
+    let opts = SqliteConnectOptions::new()
+        .filename(db_path)
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .foreign_keys(true)
+        .busy_timeout(StdDuration::from_secs(5));
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(5)
+        .connect_with(opts)
+        .await?;
+
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .map_err(|e| AppError::internal(format!("Database migration failed: {e}")))?;
+
+    Ok(pool)
+}
+
+pub async fn init_in_memory_db() -> Result<SqlitePool, AppError> {
+    let opts = SqliteConnectOptions::new()
+        .filename(":memory:")
+        .journal_mode(SqliteJournalMode::Wal)
+        .foreign_keys(true)
+        .busy_timeout(StdDuration::from_secs(5));
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts)
+        .await?;
+
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .map_err(|e| AppError::internal(format!("Database migration failed: {e}")))?;
+
+    Ok(pool)
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct AdminUserRow {
+    pub id: i64,
+    pub username: String,
+    pub password_hash: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct SessionRow {
+    pub token_hash: String,
+    pub username: String,
+    pub expires_at: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct WgInterfaceRow {
+    pub id: i64,
+    pub name: String,
+    pub configured: bool,
+    pub listen_port: i64,
+    pub endpoint: String,
+    pub address_cidr: String,
+    pub dns: String,
+    pub mtu: i64,
+    pub private_key: String,
+    pub public_key: Option<String>,
+    pub nft_isolate_clients: bool,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct PeerRow {
+    pub id: String,
+    pub alias: String,
+    pub remark: String,
+    pub tunnel_ip: String,
+    pub public_key: String,
+    pub preshared_key: Option<String>,
+    pub client_allowed_ips: String,
+    pub persistent_keepalive: i64,
+    pub enabled: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct AuditLogRow {
+    pub id: i64,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+    pub details: String,
+    pub created_at: String,
+}
+
+pub async fn get_admin_user(pool: &SqlitePool) -> Result<Option<AdminUserRow>, AppError> {
+    let row = sqlx::query_as::<_, AdminUserRow>(
+        "SELECT id, username, password_hash, created_at, updated_at FROM admin_users WHERE id = 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn create_session(
+    pool: &SqlitePool,
+    token_hash: &str,
+    username: &str,
+) -> Result<(), AppError> {
+    let now = now_utc();
+    let expires = now + Duration::hours(24);
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, username, expires_at, created_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(token_hash)
+    .bind(username)
+    .bind(format_utc(expires))
+    .bind(format_utc(now))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn get_valid_session(
+    pool: &SqlitePool,
+    token_hash: &str,
+) -> Result<Option<SessionRow>, AppError> {
+    let row = sqlx::query_as::<_, SessionRow>(
+        "SELECT token_hash, username, expires_at, created_at FROM sessions WHERE token_hash = ?",
+    )
+    .bind(token_hash)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(session) = row else {
+        return Ok(None);
+    };
+
+    let parsed_exp = DateTime::parse_from_rfc3339(&session.expires_at)
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|_| DateTime::<Utc>::MIN_UTC);
+
+    if parsed_exp <= now_utc() {
+        let _ = sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+            .bind(token_hash)
+            .execute(pool)
+            .await;
+        return Ok(None);
+    }
+
+    Ok(Some(session))
+}
+
+pub async fn delete_session(pool: &SqlitePool, token_hash: &str) -> Result<(), AppError> {
+    sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+        .bind(token_hash)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn delete_other_sessions(
+    pool: &SqlitePool,
+    keep_token_hash: &str,
+) -> Result<(), AppError> {
+    sqlx::query("DELETE FROM sessions WHERE token_hash != ?")
+        .bind(keep_token_hash)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn get_interface(pool: &SqlitePool) -> Result<WgInterfaceRow, AppError> {
+    let row = sqlx::query_as::<_, WgInterfaceRow>(
+        "SELECT id, name, configured, listen_port, endpoint, address_cidr, dns, mtu, private_key, public_key, nft_isolate_clients, updated_at FROM wg_interface WHERE id = 1",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn list_peers(pool: &SqlitePool) -> Result<Vec<PeerRow>, AppError> {
+    let rows = sqlx::query_as::<_, PeerRow>(
+        "SELECT id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, persistent_keepalive, enabled, created_at, updated_at FROM peers ORDER BY created_at ASC, id ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn list_enabled_peers(pool: &SqlitePool) -> Result<Vec<PeerRow>, AppError> {
+    let rows = sqlx::query_as::<_, PeerRow>(
+        "SELECT id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, persistent_keepalive, enabled, created_at, updated_at FROM peers WHERE enabled = 1 ORDER BY created_at ASC, id ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn get_peer_by_id(pool: &SqlitePool, id: &str) -> Result<Option<PeerRow>, AppError> {
+    let row = sqlx::query_as::<_, PeerRow>(
+        "SELECT id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, persistent_keepalive, enabled, created_at, updated_at FROM peers WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn insert_audit_log(
+    pool: &SqlitePool,
+    actor: &str,
+    action: &str,
+    target: &str,
+    details: serde_json::Value,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO audit_logs (actor, action, target, details, created_at) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(actor)
+    .bind(action)
+    .bind(target)
+    .bind(details.to_string())
+    .bind(now_utc_iso())
+    .execute(pool)
+    .await?;
+    Ok(())
+}

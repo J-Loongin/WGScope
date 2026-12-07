@@ -1,0 +1,660 @@
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  FileCode2,
+  KeyRound,
+  RefreshCw,
+  Save,
+  ServerCog,
+  Shield,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ApiError, api } from "../api/client.ts";
+import type { InterfaceResponse } from "../api/types.ts";
+import { formatDateTime } from "../utils/format.ts";
+import { InterfaceStateBadge, IsolationBadge } from "./StatusBadges.tsx";
+
+interface InterfaceSettingsPageProps {
+  onInterfaceUpdated?: () => void;
+}
+
+export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsPageProps) {
+  const [iface, setIface] = useState<InterfaceResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Form state
+  const [addressCidr, setAddressCidr] = useState("10.88.0.1/24");
+  const [listenPort, setListenPort] = useState("51820");
+  const [endpoint, setEndpoint] = useState("");
+  const [dns, setDns] = useState("1.1.1.1");
+  const [mtu, setMtu] = useState("1420");
+  const [nftIsolateClients, setNftIsolateClients] = useState(true);
+  const [regenerateServerKey, setRegenerateServerKey] = useState(false);
+
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [rebuilding, setRebuilding] = useState(false);
+
+  // Config preview modal state
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewContent, setPreviewContent] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [copiedPreview, setCopiedPreview] = useState(false);
+
+  // Password change form state
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [pwSubmitting, setPwSubmitting] = useState(false);
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSuccess, setPwSuccess] = useState<string | null>(null);
+
+  const syncFormFromInterface = useCallback((data: InterfaceResponse) => {
+    setIface(data);
+    setAddressCidr(data.address_cidr || "10.88.0.1/24");
+    setListenPort(String(data.listen_port || 51820));
+    setEndpoint(data.endpoint || "");
+    setDns(data.dns || "");
+    setMtu(String(data.mtu || 1420));
+    setNftIsolateClients(data.nft_isolate_clients);
+  }, []);
+
+  const loadInterface = useCallback(async () => {
+    try {
+      const data = await api.getInterface();
+      syncFormFromInterface(data);
+      setError(null);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(`${err.message} (${err.code})`);
+      } else {
+        setError("Failed to fetch interface configuration.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [syncFormFromInterface]);
+
+  useEffect(() => {
+    void loadInterface();
+  }, [loadInterface]);
+
+  function parseNumericFields(): { port: number; parsedMtu: number } | null {
+    const port = Number.parseInt(listenPort, 10);
+    const parsedMtu = Number.parseInt(mtu, 10);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setError("Listen port must be an integer between 1 and 65535.");
+      return null;
+    }
+    if (!Number.isInteger(parsedMtu) || parsedMtu < 1280 || parsedMtu > 9000) {
+      setError("MTU must be an integer between 1280 and 9000.");
+      return null;
+    }
+    if (!addressCidr.trim()) {
+      setError("Tunnel CIDR is required (e.g. 10.88.0.1/24).");
+      return null;
+    }
+    if (!endpoint.trim()) {
+      setError("Public endpoint IP or hostname is required.");
+      return null;
+    }
+    return { port, parsedMtu };
+  }
+
+  async function handleSaveSettings(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    const parsed = parseNumericFields();
+    if (!parsed) {
+      return;
+    }
+
+    setSavingSettings(true);
+    try {
+      const updated = await api.updateInterface({
+        listen_port: parsed.port,
+        endpoint: endpoint.trim(),
+        address_cidr: addressCidr.trim(),
+        dns: dns.trim(),
+        mtu: parsed.parsedMtu,
+        nft_isolate_clients: nftIsolateClients,
+      });
+      syncFormFromInterface(updated);
+      setNotice("Interface settings saved and nftables isolation rules synced.");
+      onInterfaceUpdated?.();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(`${err.message} (${err.code})`);
+      } else {
+        setError("Failed to update interface settings.");
+      }
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleRebuild() {
+    setError(null);
+    setNotice(null);
+
+    const parsed = parseNumericFields();
+    if (!parsed) {
+      return;
+    }
+
+    setRebuilding(true);
+    try {
+      const updated = await api.rebuildInterface({
+        address_cidr: addressCidr.trim(),
+        listen_port: parsed.port,
+        endpoint: endpoint.trim(),
+        dns: dns.trim(),
+        mtu: parsed.parsedMtu,
+        nft_isolate_clients: nftIsolateClients,
+        regenerate_server_key: regenerateServerKey,
+      });
+      syncFormFromInterface(updated);
+      setRegenerateServerKey(false);
+      setNotice(
+        iface?.configured
+          ? "Interface wg0 rebuilt and synced with all enabled peers."
+          : "Interface wg0 initialized and brought up.",
+      );
+      onInterfaceUpdated?.();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(`${err.message} (${err.code})`);
+      } else {
+        setError("Failed to rebuild wg0 interface.");
+      }
+    } finally {
+      setRebuilding(false);
+    }
+  }
+
+  async function handleOpenConfigPreview() {
+    setPreviewOpen(true);
+    setPreviewLoading(true);
+    setPreviewError(null);
+    setPreviewContent(null);
+    try {
+      const res = await api.getConfigPreview();
+      setPreviewContent(res.content);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setPreviewError(`${err.message} (${err.code})`);
+      } else {
+        setPreviewError("Failed to load wg0.conf preview.");
+      }
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  async function handleCopyPreview() {
+    if (!previewContent) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(previewContent);
+      setCopiedPreview(true);
+      setTimeout(() => setCopiedPreview(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    setPwError(null);
+    setPwSuccess(null);
+
+    if (!currentPassword) {
+      setPwError("Current password is required.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPwError("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwError("New passwords do not match.");
+      return;
+    }
+
+    setPwSubmitting(true);
+    try {
+      await api.changePassword(currentPassword, newPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setPwSuccess("Admin password updated. All other active sessions have been revoked.");
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setPwError(`${err.message} (${err.code})`);
+      } else {
+        setPwError("Failed to update password.");
+      }
+    } finally {
+      setPwSubmitting(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex h-64 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900/50 text-sm text-zinc-400">
+        Loading wg0 interface configuration...
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
+            Interface &amp; System Settings
+          </h1>
+          <p className="mt-0.5 text-xs text-zinc-400">
+            Configure wg0 tunnel parameters, nftables client isolation, and operator credentials.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void handleOpenConfigPreview()}
+          disabled={!iface?.configured}
+          title={
+            iface?.configured
+              ? "Preview redacted wg0.conf"
+              : "Configure wg0 first to preview config"
+          }
+          className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <FileCode2 className="h-4 w-4 text-cyan-400" />
+          Preview Redacted wg0.conf
+        </button>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {notice && (
+        <div className="flex items-center gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {/* Interface Status & Configuration Form */}
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/70">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-5 py-4">
+          <div className="flex items-center gap-3">
+            <ServerCog className="h-5 w-5 text-emerald-400" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-sm font-semibold text-zinc-100">
+                  {iface?.name ?? "wg0"}
+                </span>
+                {iface && <InterfaceStateBadge state={iface.state} />}
+                {iface && (
+                  <IsolationBadge enabled={iface.nft_isolate_clients} active={iface.nft_active} />
+                )}
+              </div>
+              <div className="mt-0.5 text-[11px] text-zinc-500">
+                Last updated: {formatDateTime(iface?.updated_at ?? null)}
+              </div>
+            </div>
+          </div>
+
+          {iface?.public_key && (
+            <div className="text-right">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                Server Public Key
+              </div>
+              <div className="font-mono text-xs text-zinc-300">{iface.public_key}</div>
+            </div>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveSettings} className="p-5 space-y-5">
+          <div className="grid gap-4 md:grid-cols-2">
+            <div>
+              <label
+                htmlFor="iface-address-cidr"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                Tunnel Address CIDR
+              </label>
+              <input
+                id="iface-address-cidr"
+                type="text"
+                value={addressCidr}
+                onChange={(e) => setAddressCidr(e.target.value)}
+                placeholder="10.88.0.1/24"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="iface-listen-port"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                Listen Port (UDP)
+              </label>
+              <input
+                id="iface-listen-port"
+                type="number"
+                min={1}
+                max={65535}
+                value={listenPort}
+                onChange={(e) => setListenPort(e.target.value)}
+                placeholder="51820"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="iface-endpoint"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                Public Endpoint (IP or Hostname)
+              </label>
+              <input
+                id="iface-endpoint"
+                type="text"
+                value={endpoint}
+                onChange={(e) => setEndpoint(e.target.value)}
+                placeholder="47.122.104.92 or vpn.example.com"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="iface-dns"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                Client DNS Servers
+              </label>
+              <input
+                id="iface-dns"
+                type="text"
+                value={dns}
+                onChange={(e) => setDns(e.target.value)}
+                placeholder="1.1.1.1, 8.8.8.8"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="iface-mtu"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                MTU
+              </label>
+              <input
+                id="iface-mtu"
+                type="number"
+                min={1280}
+                max={9000}
+                value={mtu}
+                onChange={(e) => setMtu(e.target.value)}
+                placeholder="1420"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              />
+            </div>
+
+            <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-4 py-3">
+              <div className="pr-4">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                  <Shield className="h-3.5 w-3.5 text-cyan-400" />
+                  nftables Client Isolation
+                </div>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  Drop peer-to-peer lateral traffic inside wg0 while allowing egress.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={nftIsolateClients}
+                onClick={() => setNftIsolateClients((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                  nftIsolateClients ? "bg-cyan-500" : "bg-zinc-700"
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                    nftIsolateClients ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-4">
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+              <input
+                type="checkbox"
+                checked={regenerateServerKey}
+                onChange={(e) => setRegenerateServerKey(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-zinc-700 bg-zinc-900 accent-amber-500"
+              />
+              <div>
+                <span className="font-medium text-zinc-200">
+                  Regenerate server X25519 keypair on Rebuild
+                </span>
+                <p className="mt-0.5 text-[11px] text-amber-400/90">
+                  Warning: Existing peer configs carry the old server public key and will require
+                  re-provisioning if regenerated.
+                </p>
+              </div>
+            </label>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {iface?.configured && (
+                <button
+                  type="submit"
+                  disabled={savingSettings || rebuilding}
+                  className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5 text-emerald-400" />
+                  {savingSettings ? "Saving..." : "Save Quick Settings"}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleRebuild()}
+                disabled={rebuilding || savingSettings}
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${rebuilding ? "animate-spin" : ""}`} />
+                {rebuilding
+                  ? "Rebuilding wg0..."
+                  : iface?.configured
+                    ? "Rebuild wg0 Interface"
+                    : "Initialize & Bring Up wg0"}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      {/* Change Admin Password */}
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/70">
+        <div className="flex items-center gap-2.5 border-b border-zinc-800 px-5 py-4">
+          <KeyRound className="h-4 w-4 text-emerald-400" />
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-100">Change Admin Password</h2>
+            <p className="text-[11px] text-zinc-400">
+              Updates Argon2id credentials and revokes all other sessions.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleChangePassword} className="p-5 space-y-4">
+          {pwError && (
+            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+              <span>{pwError}</span>
+            </div>
+          )}
+          {pwSuccess && (
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-200">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span>{pwSuccess}</span>
+            </div>
+          )}
+
+          <div className="grid gap-4 md:grid-cols-3">
+            <div>
+              <label
+                htmlFor="pw-current"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                Current Password
+              </label>
+              <input
+                id="pw-current"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="pw-new"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                New Password
+              </label>
+              <input
+                id="pw-new"
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Min 8 characters"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="pw-confirm"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                Confirm New Password
+              </label>
+              <input
+                id="pw-confirm"
+                type="password"
+                autoComplete="new-password"
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={pwSubmitting}
+              className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 disabled:opacity-50"
+            >
+              {pwSubmitting ? "Updating..." : "Update Password"}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Redacted wg0.conf Preview Modal */}
+      {previewOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <FileCode2 className="h-5 w-5 text-cyan-400" />
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-100">
+                    Redacted Server Configuration
+                  </h3>
+                  <p className="font-mono text-[11px] text-zinc-400">
+                    /etc/wireguard/wg0.conf (server private key redacted)
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {previewContent && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPreview()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+                  >
+                    {copiedPreview ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy
+                      </>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen(false)}
+                  aria-label="Close config preview"
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-y-auto p-5">
+              {previewLoading && (
+                <div className="py-10 text-center text-xs text-zinc-400">
+                  Loading redacted wg0.conf...
+                </div>
+              )}
+              {previewError && (
+                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200">
+                  {previewError}
+                </div>
+              )}
+              {previewContent && (
+                <pre className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-zinc-200">
+                  {previewContent}
+                </pre>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
