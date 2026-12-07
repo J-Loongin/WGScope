@@ -1,4 +1,3 @@
-import { Filter, Globe, Network, Radio, Server, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { FlowRange, FlowTopologyResponse, TopologyEdge, TopologyNode } from "../api/types.ts";
 import { formatBytes } from "../utils/format.ts";
@@ -8,8 +7,9 @@ interface TopologyGraphProps {
   range: FlowRange;
   loading: boolean;
   selectedIp: string | null;
+  selectedEdgeKey: string | null;
   onSelectIp: (ip: string | null) => void;
-  onFilterFlowsByNode: (node: TopologyNode) => void;
+  onSelectEdge: (edgeKey: string | null) => void;
 }
 
 interface PositionedNode {
@@ -165,8 +165,9 @@ export function TopologyGraph({
   range,
   loading,
   selectedIp,
+  selectedEdgeKey,
   onSelectIp,
-  onFilterFlowsByNode,
+  onSelectEdge,
 }: TopologyGraphProps) {
   const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
   const [hoveredNodeIp, setHoveredNodeIp] = useState<string | null>(null);
@@ -221,10 +222,13 @@ export function TopologyGraph({
     return set;
   }, [activeFocusIp, edges]);
 
-  const selectedNode = selectedIp ? (positionedMap.get(selectedIp)?.node ?? null) : null;
   const hoveredEdgeObj = hoveredEdgeKey
     ? (positionedEdges.find((e) => e.key === hoveredEdgeKey) ?? null)
     : null;
+  const selectedEdgeObj = selectedEdgeKey
+    ? (positionedEdges.find((e) => e.key === selectedEdgeKey) ?? null)
+    : null;
+  const activeEdgeObj = hoveredEdgeObj ?? selectedEdgeObj;
 
   const hasHub = nodes.some((n) => n.role === "hub");
   const hasPeers = nodes.some((n) => n.role === "peer");
@@ -237,8 +241,8 @@ export function TopologyGraph({
         <div>
           <h2 className="text-sm font-semibold text-zinc-100">Traffic Topology ({range})</h2>
           <p className="mt-0.5 text-[11px] text-zinc-400">
-            Radial hub-and-spoke flow map. Hover edges for protocol details or click any node to
-            inspect and filter.
+            Radial hub-and-spoke flow map. Click any node or edge to inspect traffic in the
+            right-hand panel.
           </p>
         </div>
 
@@ -268,23 +272,24 @@ export function TopologyGraph({
       </div>
 
       {loading && nodes.length === 0 ? (
-        <div className="flex h-72 items-center justify-center text-xs text-zinc-500">
+        <div className="flex min-h-[400px] items-center justify-center text-xs text-zinc-500">
           Building traffic topology...
         </div>
       ) : nodes.length === 0 ? (
-        <div className="flex h-72 items-center justify-center rounded-lg border border-dashed border-zinc-800 bg-zinc-950/50 text-xs text-zinc-500">
+        <div className="flex min-h-[400px] items-center justify-center rounded-lg border border-dashed border-zinc-800 bg-zinc-950/50 text-xs text-zinc-500">
           No topology nodes or flow edges observed in this time window.
         </div>
       ) : (
         <div className="relative overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-950/80">
           <svg
             viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            className="h-auto max-h-[500px] w-full select-none"
+            className="h-auto min-h-[400px] max-h-[600px] w-full select-none"
             role="img"
             aria-label="WireGuard traffic topology radial graph"
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 onSelectIp(null);
+                onSelectEdge(null);
               }
             }}
           >
@@ -345,7 +350,10 @@ export function TopologyGraph({
               width={SVG_WIDTH}
               height={SVG_HEIGHT}
               fill="url(#wgscope-bg-glow)"
-              onClick={() => onSelectIp(null)}
+              onClick={() => {
+                onSelectIp(null);
+                onSelectEdge(null);
+              }}
             />
 
             {hasPeers && (
@@ -390,14 +398,20 @@ export function TopologyGraph({
             {/* Edges */}
             {positionedEdges.map((item) => {
               const isEdgeHovered = hoveredEdgeKey === item.key;
+              const isEdgeSelected = selectedEdgeKey === item.key;
               const isConnectedToFocus =
                 activeFocusIp !== null &&
                 (item.edge.src_ip === activeFocusIp || item.edge.dst_ip === activeFocusIp);
               const isDimmed =
-                (activeFocusIp !== null && !isConnectedToFocus && !isEdgeHovered) ||
-                (hoveredEdgeKey !== null && !isEdgeHovered);
+                hoveredEdgeKey !== null
+                  ? !isEdgeHovered
+                  : activeFocusIp !== null
+                    ? !isConnectedToFocus
+                    : selectedEdgeKey !== null
+                      ? !isEdgeSelected
+                      : false;
 
-              const highlighted = isEdgeHovered || isConnectedToFocus;
+              const highlighted = isEdgeHovered || isEdgeSelected || isConnectedToFocus;
               const baseStroke = highlighted ? "#10b981" : isDimmed ? "#27272a" : "#0284c7";
               const markerId = highlighted
                 ? "url(#arrow-active)"
@@ -444,14 +458,18 @@ export function TopologyGraph({
                     </path>
                   )}
 
-                  {/* Wide invisible hit target for easy hover */}
+                  {/* Wide invisible hit target for easy hover & click selection */}
                   <path
                     d={item.d}
                     fill="none"
                     stroke="transparent"
                     strokeWidth={16}
                     className="cursor-pointer"
-                    onClick={() => onSelectIp(item.edge.src_ip)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectIp(null);
+                      onSelectEdge(isEdgeSelected ? null : item.key);
+                    }}
                   />
                 </g>
               );
@@ -461,7 +479,15 @@ export function TopologyGraph({
             {positionedList.map(({ node, x, y, radius }) => {
               const isSelected = selectedIp === node.ip;
               const isHovered = hoveredNodeIp === node.ip;
-              const isDimmed = activeFocusIp !== null && !connectedIps.has(node.ip) && !isHovered;
+              const isNodeOnActiveEdge =
+                activeEdgeObj !== null &&
+                (node.ip === activeEdgeObj.edge.src_ip || node.ip === activeEdgeObj.edge.dst_ip);
+              const isDimmed =
+                (activeFocusIp !== null && !connectedIps.has(node.ip) && !isHovered) ||
+                (activeFocusIp === null &&
+                  activeEdgeObj !== null &&
+                  !isNodeOnActiveEdge &&
+                  !isHovered);
 
               const peerColors = getPeerColors(node);
               const labelY = y + radius + 14;
@@ -477,6 +503,7 @@ export function TopologyGraph({
                   onMouseLeave={() => setHoveredNodeIp(null)}
                   onClick={(e) => {
                     e.stopPropagation();
+                    onSelectEdge(null);
                     onSelectIp(isSelected ? null : node.ip);
                   }}
                 >
@@ -655,91 +682,6 @@ export function TopologyGraph({
               )}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Selected Node Inspector Strip */}
-      {selectedNode && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-500/30 bg-zinc-950/90 px-4 py-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900">
-              {selectedNode.role === "hub" ? (
-                <Server className="h-4 w-4 text-cyan-400" />
-              ) : selectedNode.role === "peer" ? (
-                <Radio
-                  className={`h-4 w-4 ${
-                    !selectedNode.enabled
-                      ? "text-amber-400"
-                      : selectedNode.online
-                        ? "text-emerald-400"
-                        : "text-zinc-400"
-                  }`}
-                />
-              ) : (
-                <Globe className="h-4 w-4 text-violet-400" />
-              )}
-            </div>
-
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-zinc-100">
-                  {selectedNode.alias || selectedNode.ip}
-                </span>
-                <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-xs text-emerald-400">
-                  {selectedNode.ip}
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-zinc-300">
-                  <Network className="h-2.5 w-2.5" />
-                  {selectedNode.role}
-                </span>
-                {selectedNode.role === "peer" && (
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${getPeerColors(selectedNode).textClass}`}
-                  >
-                    {getPeerColors(selectedNode).statusLabel}
-                  </span>
-                )}
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-4 font-mono text-xs text-zinc-400">
-                <span>
-                  Sent:{" "}
-                  <strong className="text-cyan-400">{formatBytes(selectedNode.bytes_sent)}</strong>
-                </span>
-                <span>
-                  Recv:{" "}
-                  <strong className="text-emerald-400">
-                    {formatBytes(selectedNode.bytes_recv)}
-                  </strong>
-                </span>
-                <span>
-                  Total:{" "}
-                  <strong className="text-zinc-100">{formatBytes(selectedNode.total_bytes)}</strong>
-                </span>
-                <span>
-                  Flows: <strong className="text-zinc-200">{selectedNode.flow_count}</strong>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onFilterFlowsByNode(selectedNode)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
-            >
-              <Filter className="h-3.5 w-3.5" />
-              Filter 5-Tuple Flows
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectIp(null)}
-              aria-label="Clear node selection"
-              className="rounded-lg border border-zinc-700 bg-zinc-800 p-1.5 text-zinc-300 hover:bg-zinc-700"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
         </div>
       )}
     </div>

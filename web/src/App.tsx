@@ -3,6 +3,7 @@ import {
   ClipboardList,
   LayoutDashboard,
   LogOut,
+  Network,
   ServerCog,
   Shield,
   ShieldCheck,
@@ -19,13 +20,14 @@ import type {
 import { AclsPage } from "./components/AclsPage.tsx";
 import { AuditLogsPage } from "./components/AuditLogsPage.tsx";
 import { AuthGate } from "./components/AuthGate.tsx";
-import { FlowsPage } from "./components/FlowsPage.tsx";
+import { FlowsPage, type FlowEdgeFilter, type FlowNodeFilter } from "./components/FlowsPage.tsx";
 import { InterfaceSettingsPage } from "./components/InterfaceSettingsPage.tsx";
 import { OverviewPage } from "./components/OverviewPage.tsx";
 import { PeersPage } from "./components/PeersPage.tsx";
 import { DriverModeBadge, InterfaceStateBadge } from "./components/StatusBadges.tsx";
+import { TopologyPage } from "./components/TopologyPage.tsx";
 
-type NavTab = "overview" | "peers" | "flows" | "acls" | "interface" | "audit";
+type NavTab = "overview" | "topology" | "peers" | "flows" | "acls" | "interface" | "audit";
 
 export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -35,6 +37,8 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
   const [flowFilterPeer, setFlowFilterPeer] = useState<PeerWithRuntime | null>(null);
+  const [flowFilterNode, setFlowFilterNode] = useState<FlowNodeFilter | null>(null);
+  const [flowFilterEdge, setFlowFilterEdge] = useState<FlowEdgeFilter | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const refreshOverviewMeta = useCallback(async () => {
@@ -93,6 +97,8 @@ export function App() {
       setLoggingOut(false);
       setOverviewMeta(null);
       setFlowFilterPeer(null);
+      setFlowFilterNode(null);
+      setFlowFilterEdge(null);
       setAuthStatus((prev) => ({
         initialized: prev?.initialized ?? true,
         authenticated: false,
@@ -151,6 +157,7 @@ export function App() {
     icon: typeof LayoutDashboard;
   }[] = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
+    { id: "topology", label: "Topology", icon: Network },
     { id: "peers", label: "Peers", icon: Users },
     { id: "flows", label: "Traffic", icon: Activity },
     { id: "acls", label: "Access Control", icon: ShieldCheck },
@@ -251,15 +258,46 @@ export function App() {
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 lg:h-full lg:overflow-y-auto">
-        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <div
+          className={`mx-auto px-4 py-6 sm:px-6 lg:px-8 lg:py-8 ${
+            activeTab === "topology" ? "max-w-[1440px]" : "max-w-6xl"
+          }`}
+        >
           {activeTab === "overview" && (
             <OverviewPage onNavigate={setActiveTab} onDriverModeDetected={setDriverMode} />
+          )}
+          {activeTab === "topology" && (
+            <TopologyPage
+              onViewFlowsForNode={(node) => {
+                setFlowFilterPeer(null);
+                setFlowFilterEdge(null);
+                setFlowFilterNode({
+                  ip: node.ip,
+                  alias: node.alias,
+                  peer_id: node.peer_id,
+                });
+                setActiveTab("flows");
+              }}
+              onViewFlowsForEdge={(edge) => {
+                setFlowFilterPeer(null);
+                setFlowFilterNode(null);
+                setFlowFilterEdge({
+                  src_ip: edge.src_ip,
+                  src_alias: edge.src_alias,
+                  dst_ip: edge.dst_ip,
+                  dst_alias: edge.dst_alias,
+                });
+                setActiveTab("flows");
+              }}
+            />
           )}
           {activeTab === "peers" && (
             <PeersPage
               interfaceConfigured={interfaceConfigured}
               onNavigateToInterface={() => setActiveTab("interface")}
               onViewFlows={(peer) => {
+                setFlowFilterNode(null);
+                setFlowFilterEdge(null);
                 setFlowFilterPeer(peer);
                 setActiveTab("flows");
               }}
@@ -268,7 +306,11 @@ export function App() {
           {activeTab === "flows" && (
             <FlowsPage
               peerFilter={flowFilterPeer}
+              nodeFilter={flowFilterNode}
+              edgeFilter={flowFilterEdge}
               onClearPeerFilter={() => setFlowFilterPeer(null)}
+              onClearNodeFilter={() => setFlowFilterNode(null)}
+              onClearEdgeFilter={() => setFlowFilterEdge(null)}
             />
           )}
           {activeTab === "acls" && (
