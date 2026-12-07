@@ -2059,6 +2059,52 @@ async fn phase4_subnet_router_and_outbound_nat() {
     .await;
     assert_eq!(st, StatusCode::CREATED);
     assert_eq!(explicit_res["peer"]["client_allowed_ips"], "10.88.0.0/24");
+    let restricted_id = explicit_res["peer"]["id"].as_str().unwrap().to_string();
+
+    // Rotate keys with sync_advertised_subnets: false preserves existing client_allowed_ips
+    let (st, _, rot_no_sync) = send(
+        &t.app,
+        Method::POST,
+        &format!("/api/v1/peers/{restricted_id}/rotate-keys"),
+        Some(&cookie),
+        Some(json!({ "sync_advertised_subnets": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(rot_no_sync["peer"]["client_allowed_ips"], "10.88.0.0/24");
+
+    // Rotate keys with default body syncs active advertised subnets into client_allowed_ips & config
+    let (st, _, rot_sync) = send(
+        &t.app,
+        Method::POST,
+        &format!("/api/v1/peers/{restricted_id}/rotate-keys"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        rot_sync["peer"]["client_allowed_ips"],
+        "10.88.0.0/24, 192.168.10.0/24"
+    );
+    assert!(
+        rot_sync["provisioning"]["client_config"]
+            .as_str()
+            .unwrap()
+            .contains("AllowedIPs = 10.88.0.0/24, 192.168.10.0/24\n")
+    );
+
+    // Gateway peer rotating its own keys does not pull its own advertised subnet into AllowedIPs
+    let (st, _, gw_rot) = send(
+        &t.app,
+        Method::POST,
+        &format!("/api/v1/peers/{gw_id}/rotate-keys"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(gw_rot["peer"]["client_allowed_ips"], "10.88.0.0/24");
 
     // ACL between laptop and office-gw includes both 10.88.0.2 and 192.168.10.0/24
     let (st, _, acl_res) = send(

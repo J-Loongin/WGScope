@@ -712,9 +712,55 @@ pub async fn update_peer(
     Ok(Json(dto))
 }
 
+fn merge_advertised_subnets_into_allowed_ips(
+    current_allowed_ips: &str,
+    wg_address_cidr: &str,
+    all_peers: &[db::PeerRow],
+    self_peer_id: &str,
+    self_routed_subnets: &[String],
+) -> Result<String, AppError> {
+    let mut parts: Vec<String> = current_allowed_ips
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+
+    // Full-tunnel peers already route all destinations via wg0.
+    if parts.iter().any(|p| p == "0.0.0.0/0" || p == "::/0") {
+        return Ok(parts.join(", "));
+    }
+
+    let wg_subnet = ipam::network_cidr_string(wg_address_cidr)?;
+    if parts.is_empty() {
+        parts.push(wg_subnet.clone());
+    }
+
+    let self_set: BTreeSet<&str> = self_routed_subnets.iter().map(String::as_str).collect();
+    let existing_set: BTreeSet<&str> = parts.iter().map(String::as_str).collect();
+    let mut to_add = BTreeSet::new();
+    for peer in all_peers {
+        if !peer.enabled || peer.id == self_peer_id {
+            continue;
+        }
+        for subnet in ipam::parse_routed_subnets_csv(&peer.routed_subnets) {
+            if subnet != wg_subnet
+                && !self_set.contains(subnet.as_str())
+                && !existing_set.contains(subnet.as_str())
+            {
+                to_add.insert(subnet);
+            }
+        }
+    }
+    parts.extend(to_add);
+    Ok(parts.join(", "))
+}
+
 #[derive(Deserialize, Default)]
 pub struct RotateKeysRequest {
     pub enable_preshared_key: Option<bool>,
+    pub client_allowed_ips: Option<String>,
+    pub sync_advertised_subnets: Option<bool>,
 }
 
 pub async fn rotate_keys(
@@ -748,6 +794,27 @@ pub async fn rotate_keys(
         .enable_preshared_key
         .unwrap_or_else(|| existing.preshared_key.as_ref().is_some_and(|p| !p.is_empty()));
 
+    let next_client_allowed_ips = match req
+        .client_allowed_ips
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => ipam::validate_allowed_ips(raw)?,
+        None if req.sync_advertised_subnets.unwrap_or(true) => {
+            let all_peers = db::list_peers(&state.db).await?;
+            let self_routed_subnets = ipam::parse_routed_subnets_csv(&existing.routed_subnets);
+            merge_advertised_subnets_into_allowed_ips(
+                &existing.client_allowed_ips,
+                &iface.address_cidr,
+                &all_peers,
+                &existing.id,
+                &self_routed_subnets,
+            )?
+        }
+        None => existing.client_allowed_ips.clone(),
+    };
+
     if let Err(err) = peer_traffic::sync_peer_traffic_counters(
         &state.db,
         state.wg.as_ref(),
@@ -772,10 +839,11 @@ pub async fn rotate_keys(
 
     let now = db::now_utc_iso();
     sqlx::query(
-        "UPDATE peers SET public_key = ?, preshared_key = ?, last_kernel_rx_bytes = 0, last_kernel_tx_bytes = 0, updated_at = ? WHERE id = ?",
+        "UPDATE peers SET public_key = ?, preshared_key = ?, client_allowed_ips = ?, last_kernel_rx_bytes = 0, last_kernel_tx_bytes = 0, updated_at = ? WHERE id = ?",
     )
     .bind(&new_kp.public_key)
     .bind(&new_psk)
+    .bind(&next_client_allowed_ips)
     .bind(&now)
     .bind(&id)
     .execute(&state.db)
@@ -809,7 +877,10 @@ pub async fn rotate_keys(
         &auth.username,
         "peer.rotate_keys",
         &format!("{} ({})", updated.alias, updated.tunnel_ip),
-        serde_json::json!({ "has_preshared_key": use_psk }),
+        serde_json::json!({
+            "has_preshared_key": use_psk,
+            "client_allowed_ips": updated.client_allowed_ips,
+        }),
     )
     .await?;
 

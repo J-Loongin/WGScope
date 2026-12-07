@@ -372,9 +372,9 @@ export function PeersPage({
               key={peer.id}
               className="rounded-xl border border-subtle bg-surface p-5 shadow-xs transition hover:border-strong dark:shadow-none"
             >
-              <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                 {/* Primary Identity: Alias + Tunnel IP + High-Signal Status */}
-                <div className="min-w-0 space-y-1.5">
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="text-[15px] font-semibold tracking-tight text-primary">
                       {peer.alias}
@@ -427,7 +427,7 @@ export function PeersPage({
                 </div>
 
                 {/* Controls: Enabled Switch + Calm Unified Action Buttons */}
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-nowrap">
                   <div className="mr-1 flex items-center gap-2 rounded-lg border border-subtle bg-surface-subtle px-2.5 py-1.5">
                     <span className="text-[11px] font-medium text-secondary">
                       {peer.enabled ? "Enabled" : "Disabled"}
@@ -576,6 +576,7 @@ export function PeersPage({
       {rotatingPeer && (
         <RotateKeysModal
           peer={rotatingPeer}
+          advertisedSubnets={allAdvertisedSubnets}
           onClose={() => setRotatingPeer(null)}
           onRotated={(res) => {
             setRotatingPeer(null);
@@ -1303,21 +1304,41 @@ function EditPeerModal({
 
 function RotateKeysModal({
   peer,
+  advertisedSubnets,
   onClose,
   onRotated,
 }: {
   peer: PeerWithRuntime;
+  advertisedSubnets: string[];
   onClose: () => void;
   onRotated: (res: PeerProvisionResponse) => void;
 }) {
+  const [syncSubnets, setSyncSubnets] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const currentParts = peer.client_allowed_ips
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  const isFullTunnel = currentParts.includes("0.0.0.0/0") || currentParts.includes("::/0");
+  const missingSubnets = isFullTunnel
+    ? []
+    : advertisedSubnets.filter(
+        (s) => !peer.routed_subnets.includes(s) && !currentParts.includes(s),
+      );
+  const effectiveAllowedIps =
+    syncSubnets && missingSubnets.length > 0
+      ? [...currentParts, ...missingSubnets].join(", ")
+      : peer.client_allowed_ips;
 
   async function handleConfirm() {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await api.rotatePeerKeys(peer.id);
+      const res = await api.rotatePeerKeys(peer.id, {
+        sync_advertised_subnets: syncSubnets,
+      });
       onRotated(res);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -1351,6 +1372,29 @@ function RotateKeysModal({
             configuration will stop working until updated with the newly generated one-time
             configuration.
           </div>
+
+          <div className="rounded-lg border border-subtle bg-surface-subtle p-3 text-xs">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-muted">
+              New config AllowedIPs
+            </div>
+            <div className="mt-1 break-all font-mono text-primary">{effectiveAllowedIps}</div>
+          </div>
+
+          {missingSubnets.length > 0 && (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-subtle bg-surface-subtle p-3 text-xs text-primary">
+              <input
+                type="checkbox"
+                checked={syncSubnets}
+                onChange={(e) => setSyncSubnets(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-strong accent-emerald-600"
+              />
+              <span>
+                Sync newly advertised subnets (
+                <span className="font-mono">+ {missingSubnets.join(", ")}</span>) into the generated
+                client config
+              </span>
+            </label>
+          )}
 
           <div className="flex justify-end gap-2.5">
             <button

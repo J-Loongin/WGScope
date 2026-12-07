@@ -201,6 +201,12 @@ export interface UpdatePeerRequest {
   expires_at?: string | null;
 }
 
+export interface RotatePeerKeysRequest {
+  enable_preshared_key?: boolean;
+  client_allowed_ips?: string;
+  sync_advertised_subnets?: boolean;
+}
+
 export interface ProvisioningPayload {
   one_time_warning: string;
   client_config: string;

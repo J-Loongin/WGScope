@@ -294,7 +294,15 @@ Request (all fields optional):
 Response `200`: `PeerWithRuntime`.
 
 ### `POST /api/v1/peers/:id/rotate-keys`
-Generates new client X25519 keypair + optional PSK (preserving `has_preshared_key` or defaulting to `true`) in memory, updates DB (`public_key`, `preshared_key`), hot-swaps peer on `wg0` (removes old public key, adds new if `enabled`), updates `wg0.conf` backup, and logs audit event.
+Generates new client X25519 keypair + optional PSK (preserving `has_preshared_key` unless overridden) in memory, optionally syncs active advertised `routed_subnets` from other enabled peers into `client_allowed_ips` (default `true`, skipped for full-tunnel `0.0.0.0/0` or `::/0`), updates DB (`public_key`, `preshared_key`, `client_allowed_ips`), hot-swaps peer on `wg0` (removes old public key, adds new if `enabled`), updates `wg0.conf` backup, and logs audit event.
+Optional Request Body:
+```json
+{
+  "enable_preshared_key": true,
+  "sync_advertised_subnets": true,
+  "client_allowed_ips": "10.88.0.0/24, 192.168.10.0/24"
+}
+```
 Response `200`:
 ```json
 {

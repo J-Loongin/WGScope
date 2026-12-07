@@ -30,6 +30,7 @@ import type {
   PeerStatusFilter,
   PeerWithRuntime,
   RebuildInterfaceRequest,
+  RotatePeerKeysRequest,
   UpdateGroupRequest,
   UpdateInterfaceRequest,
   UpdatePeerAclRequest,
@@ -181,9 +182,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  rotatePeerKeys: (id: string): Promise<PeerProvisionResponse> =>
+  rotatePeerKeys: (id: string, payload?: RotatePeerKeysRequest): Promise<PeerProvisionResponse> =>
     request<PeerProvisionResponse>(`/api/v1/peers/${encodeURIComponent(id)}/rotate-keys`, {
       method: "POST",
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
     }),
 
   deletePeer: (id: string): Promise<void> =>
