@@ -161,9 +161,9 @@ export function App() {
   const interfaceConfigured = overviewMeta?.interface.configured ?? false;
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 lg:flex">
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 lg:flex lg:h-screen lg:overflow-hidden">
       {/* Sidebar */}
-      <aside className="flex w-full flex-col border-b border-zinc-800 bg-zinc-900/60 lg:min-h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
+      <aside className="flex w-full flex-col border-b border-zinc-800 bg-zinc-900/60 lg:h-full lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10">
@@ -188,7 +188,7 @@ export function App() {
           </button>
         </div>
 
-        <nav className="flex gap-1 overflow-x-auto p-3 lg:flex-1 lg:flex-col">
+        <nav className="flex gap-1 overflow-x-auto p-3 lg:flex-1 lg:flex-col lg:overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -250,7 +250,7 @@ export function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="min-w-0 flex-1">
+      <main className="min-w-0 flex-1 lg:h-full lg:overflow-y-auto">
         <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
           {activeTab === "overview" && (
             <OverviewPage onNavigate={setActiveTab} onDriverModeDetected={setDriverMode} />
