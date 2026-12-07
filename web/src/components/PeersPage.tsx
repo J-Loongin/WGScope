@@ -89,6 +89,23 @@ function resolveExpiryValue(
   return { valid: true, expiresAt: new Date(parsed).toISOString() };
 }
 
+function ipv4NetworkCidr(addressCidr: string | null): string | null {
+  if (!addressCidr) return null;
+  const [ipPart, prefixPart] = addressCidr.trim().split("/");
+  const prefix = Number.parseInt(prefixPart ?? "", 10);
+  if (!ipPart || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
+    return null;
+  }
+  const octets = ipPart.split(".").map((n) => Number.parseInt(n, 10));
+  if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return null;
+  }
+  const addrInt = ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  const net = (addrInt & mask) >>> 0;
+  return `${(net >>> 24) & 255}.${(net >>> 16) & 255}.${(net >>> 8) & 255}.${net & 255}/${prefix}`;
+}
+
 function parseSubnetsInput(raw: string): string[] {
   return raw
     .split(",")
@@ -111,6 +128,8 @@ export function PeersPage({
 }: PeersPageProps) {
   const [peers, setPeers] = useState<PeerWithRuntime[]>([]);
   const [groups, setGroups] = useState<PeerGroupView[]>([]);
+  const [wgSubnetCidr, setWgSubnetCidr] = useState<string | null>(null);
+  const [interfaceActiveSubnets, setInterfaceActiveSubnets] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<PeerStatusFilter>("all");
   const [groupFilter, setGroupFilter] = useState("all");
@@ -135,12 +154,20 @@ export function PeersPage({
         setRefreshing(true);
       }
       try {
-        const [res, grpRes] = await Promise.all([
+        const [res, grpRes, ifaceRes] = await Promise.all([
           api.listPeers(searchQuery, statusFilter, groupFilter),
           api.listGroups(),
+          interfaceConfigured ? api.getInterface().catch(() => null) : Promise.resolve(null),
         ]);
         setPeers(res.items);
         setGroups(grpRes.items);
+        if (ifaceRes?.configured) {
+          setWgSubnetCidr(ipv4NetworkCidr(ifaceRes.address_cidr));
+          setInterfaceActiveSubnets(ifaceRes.active_routed_subnets ?? []);
+        } else {
+          setWgSubnetCidr(null);
+          setInterfaceActiveSubnets([]);
+        }
         setError(null);
       } catch (err) {
         if (err instanceof ApiError) {
@@ -153,7 +180,7 @@ export function PeersPage({
         setRefreshing(false);
       }
     },
-    [searchQuery, statusFilter, groupFilter],
+    [searchQuery, statusFilter, groupFilter, interfaceConfigured],
   );
 
   useEffect(() => {
@@ -204,9 +231,9 @@ export function PeersPage({
     [groups],
   );
 
-  // Active advertised subnets across all loaded peers (for quick-add in Client AllowedIPs)
+  // Active advertised subnets across all enabled peers on server (for quick-add & preview)
   const allAdvertisedSubnets = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(interfaceActiveSubnets);
     for (const p of peers) {
       if (!p.enabled) continue;
       for (const s of p.routed_subnets) {
@@ -214,7 +241,7 @@ export function PeersPage({
       }
     }
     return Array.from(set).sort();
-  }, [peers]);
+  }, [interfaceActiveSubnets, peers]);
 
   return (
     <div className="space-y-6">
@@ -517,6 +544,7 @@ export function PeersPage({
       {createOpen && (
         <CreatePeerModal
           groups={groups}
+          wgSubnetCidr={wgSubnetCidr}
           advertisedSubnets={allAdvertisedSubnets}
           onClose={() => setCreateOpen(false)}
           onCreated={(res) => {
@@ -534,6 +562,7 @@ export function PeersPage({
         <EditPeerModal
           peer={editingPeer}
           groups={groups}
+          wgSubnetCidr={wgSubnetCidr}
           advertisedSubnets={allAdvertisedSubnets}
           onClose={() => setEditingPeer(null)}
           onUpdated={(updated) => {
@@ -582,24 +611,33 @@ export function PeersPage({
   );
 }
 
-function appendSubnetToAllowedIps(current: string, cidr: string): string {
+function appendSubnetToAllowedIps(
+  current: string,
+  cidr: string,
+  defaultBaseCidr?: string | null,
+): string {
   const parts = current
     .split(",")
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
-  if (parts.includes(cidr)) {
-    return parts.join(", ");
+  if (parts.length === 0 && defaultBaseCidr && cidr !== "0.0.0.0/0" && defaultBaseCidr !== cidr) {
+    parts.push(defaultBaseCidr);
   }
-  return [...parts, cidr].join(", ");
+  if (!parts.includes(cidr)) {
+    parts.push(cidr);
+  }
+  return parts.join(", ");
 }
 
 function CreatePeerModal({
   groups,
+  wgSubnetCidr,
   advertisedSubnets,
   onClose,
   onCreated,
 }: {
   groups: PeerGroupView[];
+  wgSubnetCidr: string | null;
   advertisedSubnets: string[];
   onClose: () => void;
   onCreated: (res: PeerProvisionResponse) => void;
@@ -775,26 +813,54 @@ function CreatePeerModal({
               type="text"
               value={clientAllowedIps}
               onChange={(e) => setClientAllowedIps(e.target.value)}
-              placeholder="Leave blank for wg0 subnet (e.g. 0.0.0.0/0 for full tunnel)"
+              placeholder={(() => {
+                const selfSubnets = new Set(parseSubnetsInput(routedSubnetsInput));
+                const others = advertisedSubnets.filter((s) => !selfSubnets.has(s));
+                const defaults = [wgSubnetCidr, ...others].filter((v): v is string => Boolean(v));
+                return defaults.length > 0
+                  ? `Leave blank for auto (${defaults.join(", ")})`
+                  : "Leave blank for wg0 subnet (e.g. 0.0.0.0/0 for full tunnel)";
+              })()}
               className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
             />
-            {advertisedSubnets.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-muted">Quick-add peer subnets:</span>
-                {advertisedSubnets.map((cidr) => (
-                  <button
-                    key={cidr}
-                    type="button"
-                    onClick={() =>
-                      setClientAllowedIps((prev) => appendSubnetToAllowedIps(prev, cidr))
-                    }
-                    className="rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-secondary hover:border-strong hover:text-primary"
-                  >
-                    + {cidr}
-                  </button>
-                ))}
-              </div>
-            )}
+            <p className="mt-1 text-[11px] text-muted">
+              {(() => {
+                const selfSubnets = new Set(parseSubnetsInput(routedSubnetsInput));
+                const others = advertisedSubnets.filter((s) => !selfSubnets.has(s));
+                const defaults = [wgSubnetCidr, ...others].filter((v): v is string => Boolean(v));
+                return defaults.length > 0
+                  ? `Auto-default (blank): ${defaults.join(", ")}`
+                  : "Leave blank to default to wg0 subnet.";
+              })()}
+            </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {advertisedSubnets.length > 0 && (
+                <>
+                  <span className="text-[11px] text-muted">Quick-add peer subnets:</span>
+                  {advertisedSubnets.map((cidr) => (
+                    <button
+                      key={cidr}
+                      type="button"
+                      onClick={() =>
+                        setClientAllowedIps((prev) =>
+                          appendSubnetToAllowedIps(prev, cidr, wgSubnetCidr),
+                        )
+                      }
+                      className="rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-secondary hover:border-strong hover:text-primary"
+                    >
+                      + {cidr}
+                    </button>
+                  ))}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setClientAllowedIps("0.0.0.0/0")}
+                className="rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-secondary hover:border-strong hover:text-primary"
+              >
+                Full tunnel (0.0.0.0/0)
+              </button>
+            </div>
           </div>
 
           <div>
@@ -932,12 +998,14 @@ function CreatePeerModal({
 function EditPeerModal({
   peer,
   groups,
+  wgSubnetCidr,
   advertisedSubnets,
   onClose,
   onUpdated,
 }: {
   peer: PeerWithRuntime;
   groups: PeerGroupView[];
+  wgSubnetCidr: string | null;
   advertisedSubnets: string[];
   onClose: () => void;
   onUpdated: (updated: PeerWithRuntime) => void;
@@ -1119,7 +1187,9 @@ function EditPeerModal({
                   key={cidr}
                   type="button"
                   onClick={() =>
-                    setClientAllowedIps((prev) => appendSubnetToAllowedIps(prev, cidr))
+                    setClientAllowedIps((prev) =>
+                      appendSubnetToAllowedIps(prev, cidr, wgSubnetCidr),
+                    )
                   }
                   className="rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-secondary hover:border-strong hover:text-primary"
                 >

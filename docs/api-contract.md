@@ -261,7 +261,7 @@ Request:
 Defaults when omitted/null:
 - `tunnel_ip`: auto-allocated next unused `/32` host IP inside `wg_interface.address_cidr` (excluding network, broadcast, and server IP). If provided, validated to be inside `wg_interface.address_cidr`, not the server IP, and unused.
 - `remark`: `""`
-- `client_allowed_ips`: defaults to interface subnet (e.g. `10.88.0.0/24`, normalized network CIDR of `address_cidr`).
+- `client_allowed_ips`: defaults to the interface subnet (e.g. `10.88.0.0/24`, normalized network CIDR of `address_cidr`) plus all active `routed_subnets` advertised by other enabled peers (excluding any `routed_subnets` declared by this peer itself).
 - `persistent_keepalive`: `25`
 - `enable_preshared_key`: `true`
 

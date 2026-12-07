@@ -2001,6 +2001,8 @@ async fn phase4_subnet_router_and_outbound_nat() {
     assert_eq!(st, StatusCode::CREATED);
     let gw_id = gw_res["peer"]["id"].as_str().unwrap().to_string();
     assert_eq!(gw_res["peer"]["routed_subnets"], json!(["192.168.10.0/24"]));
+    // Peer advertising 192.168.10.0/24 does not include its own advertised subnet in default client_allowed_ips
+    assert_eq!(gw_res["peer"]["client_allowed_ips"], "10.88.0.0/24");
     assert_eq!(t.wg.active_routes(), vec!["192.168.10.0/24".to_string()]);
     assert!(
         t.wg.last_written_conf()
@@ -2021,6 +2023,7 @@ async fn phase4_subnet_router_and_outbound_nat() {
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
 
+    // New peer with omitted client_allowed_ips automatically inherits active advertised subnets
     let (st, _, laptop_res) = send(
         &t.app,
         Method::POST,
@@ -2031,6 +2034,31 @@ async fn phase4_subnet_router_and_outbound_nat() {
     .await;
     assert_eq!(st, StatusCode::CREATED);
     let laptop_id = laptop_res["peer"]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        laptop_res["peer"]["client_allowed_ips"],
+        "10.88.0.0/24, 192.168.10.0/24"
+    );
+    assert!(
+        laptop_res["provisioning"]["client_config"]
+            .as_str()
+            .unwrap()
+            .contains("AllowedIPs = 10.88.0.0/24, 192.168.10.0/24\n")
+    );
+
+    // Explicit client_allowed_ips is respected verbatim without force-appending
+    let (st, _, explicit_res) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({
+            "alias": "restricted-client",
+            "client_allowed_ips": "10.88.0.0/24"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(explicit_res["peer"]["client_allowed_ips"], "10.88.0.0/24");
 
     // ACL between laptop and office-gw includes both 10.88.0.2 and 192.168.10.0/24
     let (st, _, acl_res) = send(
@@ -2062,7 +2090,7 @@ async fn phase4_subnet_router_and_outbound_nat() {
             .contains(&("10.88.0.3".into(), "192.168.10.0/24".into(), 443))
     );
 
-    // Disabling office-gw withdraws its kernel route
+    // Disabling office-gw withdraws its kernel route and excludes its subnet from subsequent new peer defaults
     let (st, _, _) = send(
         &t.app,
         Method::PATCH,
@@ -2073,6 +2101,17 @@ async fn phase4_subnet_router_and_outbound_nat() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert!(t.wg.active_routes().is_empty());
+
+    let (st, _, post_disable_res) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({ "alias": "post-disable-client" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(post_disable_res["peer"]["client_allowed_ips"], "10.88.0.0/24");
 
     // Interface API exposes active_routed_subnets & NAT controls
     let (st, _, iface_json) = send(

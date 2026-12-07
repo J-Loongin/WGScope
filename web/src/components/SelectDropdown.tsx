@@ -112,20 +112,31 @@ export function SelectDropdown({
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
+        title={
+          selected ? [selected.label, selected.sublabel].filter(Boolean).join(" — ") : placeholder
+        }
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={handleKeyDown}
-        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition ${
+        className={`flex w-full items-center justify-between gap-2 overflow-hidden rounded-lg border px-3 py-2 text-left text-sm transition ${
           open
             ? "border-emerald-500/60 bg-input ring-1 ring-emerald-500/20"
             : "border-subtle bg-input hover:border-strong"
         } ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"} focus:border-emerald-500/60 focus:outline-none`}
       >
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           {selected ? (
             <>
-              <span className="truncate font-medium text-primary">{selected.label}</span>
+              <span
+                className={
+                  selected.sublabel
+                    ? "max-w-[65%] shrink-0 truncate font-medium text-primary"
+                    : "min-w-0 truncate font-medium text-primary"
+                }
+              >
+                {selected.label}
+              </span>
               {selected.sublabel && (
-                <span className="shrink-0 font-mono text-xs text-secondary">
+                <span className="min-w-0 truncate font-mono text-xs text-secondary">
                   {selected.sublabel}
                 </span>
               )}
@@ -164,6 +175,7 @@ export function SelectDropdown({
                   role="option"
                   aria-selected={isSelected}
                   disabled={opt.disabled}
+                  title={[opt.label, opt.sublabel].filter(Boolean).join(" — ")}
                   onMouseEnter={() => {
                     if (!opt.disabled) setHighlightedIndex(idx);
                   }}
@@ -172,7 +184,7 @@ export function SelectDropdown({
                     onChange(opt.value);
                     setOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm transition ${
+                  className={`flex w-full items-center justify-between gap-2 overflow-hidden rounded-md px-2.5 py-2 text-left text-sm transition ${
                     opt.disabled
                       ? "cursor-not-allowed opacity-45"
                       : isSelected
@@ -182,10 +194,18 @@ export function SelectDropdown({
                           : "text-primary hover:bg-surface-hover"
                   }`}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-medium">{opt.label}</span>
+                  <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                    <span
+                      className={
+                        opt.sublabel
+                          ? "max-w-[65%] shrink-0 truncate font-medium"
+                          : "min-w-0 truncate font-medium"
+                      }
+                    >
+                      {opt.label}
+                    </span>
                     {opt.sublabel && (
-                      <span className="shrink-0 font-mono text-xs text-secondary">
+                      <span className="min-w-0 truncate font-mono text-xs text-secondary">
                         {opt.sublabel}
                       </span>
                     )}

@@ -287,6 +287,30 @@ pub async fn list_peers(
     Ok(Json(ListPeersResponse { items }))
 }
 
+fn default_client_allowed_ips(
+    wg_address_cidr: &str,
+    existing_peers: &[db::PeerRow],
+    self_routed_subnets: &[String],
+) -> Result<String, AppError> {
+    let wg_subnet = ipam::network_cidr_string(wg_address_cidr)?;
+    let self_set: BTreeSet<&str> = self_routed_subnets.iter().map(String::as_str).collect();
+    let mut advertised = BTreeSet::new();
+    for peer in existing_peers {
+        if !peer.enabled {
+            continue;
+        }
+        for subnet in ipam::parse_routed_subnets_csv(&peer.routed_subnets) {
+            if subnet != wg_subnet && !self_set.contains(subnet.as_str()) {
+                advertised.insert(subnet);
+            }
+        }
+    }
+    let mut allowed = Vec::with_capacity(1 + advertised.len());
+    allowed.push(wg_subnet);
+    allowed.extend(advertised);
+    Ok(allowed.join(", "))
+}
+
 #[derive(Deserialize)]
 pub struct CreatePeerRequest {
     pub alias: String,
@@ -336,16 +360,6 @@ pub async fn create_peer(
         None => ipam::allocate_next_tunnel_ip(&iface.address_cidr, &existing_ips)?,
     };
 
-    let client_allowed_ips = match req
-        .client_allowed_ips
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(raw) => ipam::validate_allowed_ips(raw)?,
-        None => ipam::network_cidr_string(&iface.address_cidr)?,
-    };
-
     let other_subnets: Vec<String> = existing_peers
         .iter()
         .flat_map(|p| ipam::parse_routed_subnets_csv(&p.routed_subnets))
@@ -355,6 +369,20 @@ pub async fn create_peer(
         None => Vec::new(),
     };
     let routed_subnets_csv = routed_subnets_vec.join(", ");
+
+    let client_allowed_ips = match req
+        .client_allowed_ips
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => ipam::validate_allowed_ips(raw)?,
+        None => default_client_allowed_ips(
+            &iface.address_cidr,
+            &existing_peers,
+            &routed_subnets_vec,
+        )?,
+    };
 
     let group_ids = match req.group_ids.as_deref() {
         Some(raw) => validate_group_ids(&state.db, raw).await?,

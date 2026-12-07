@@ -49,10 +49,10 @@ interface AclDraft {
 }
 
 const PROTOCOL_OPTIONS: SelectOption[] = [
-  { value: "any", label: "ANY (All L3/L4)", sublabel: "TCP, UDP, ICMP and all IP protocols" },
-  { value: "tcp", label: "TCP", sublabel: "Optional destination port" },
-  { value: "udp", label: "UDP", sublabel: "Optional destination port" },
-  { value: "icmp", label: "ICMP", sublabel: "Ping / diagnostic traffic" },
+  { value: "any", label: "ANY", sublabel: "All protocols" },
+  { value: "tcp", label: "TCP", sublabel: "Optional port" },
+  { value: "udp", label: "UDP", sublabel: "Optional port" },
+  { value: "icmp", label: "ICMP", sublabel: "Ping / diag" },
 ];
 
 const DROP_PROTO_OPTIONS: SelectOption[] = [
