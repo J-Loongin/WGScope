@@ -24,7 +24,7 @@ import {
 } from "./StatusBadges.tsx";
 
 interface OverviewPageProps {
-  onNavigate: (tab: "overview" | "peers" | "interface" | "audit") => void;
+  onNavigate: (tab: "overview" | "peers" | "flows" | "acls" | "interface" | "audit") => void;
   onDriverModeDetected?: (mode: OverviewResponse["driver_mode"]) => void;
 }
 

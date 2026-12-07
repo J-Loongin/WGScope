@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "WGScope single-binary WireGuard management and observability daemon"
 
+[features]
+default = []
+ebpf = ["aya", "wgscope-common/user"]
+
 [dependencies]
 argon2 = "0.5"
 async-trait = "0.1"
@@ -25,10 +29,13 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
+wgscope-common = { path = "../wgscope-common" }
 x25519-dalek = { version = "2", features = ["static_secrets", "getrandom"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+aya = { version = "0.16", optional = true }
 defguard_wireguard_rs = "0.12"
+libc = "0.2"
 
 [dev-dependencies]
 http-body-util = "0.1"

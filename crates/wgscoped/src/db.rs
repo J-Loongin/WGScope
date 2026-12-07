@@ -128,6 +128,64 @@ pub struct AuditLogRow {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct IpAliasRow {
+    pub ip: String,
+    pub alias: String,
+    pub remark: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct PeerAclRow {
+    pub id: String,
+    pub src_peer_id: String,
+    pub dst_peer_id: String,
+    pub bidirectional: bool,
+    pub enabled: bool,
+    pub remark: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct PeerAclJoinedRow {
+    pub id: String,
+    pub src_peer_id: String,
+    pub src_alias: String,
+    pub src_tunnel_ip: String,
+    pub src_enabled: bool,
+    pub dst_peer_id: String,
+    pub dst_alias: String,
+    pub dst_tunnel_ip: String,
+    pub dst_enabled: bool,
+    pub bidirectional: bool,
+    pub enabled: bool,
+    pub remark: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct FlowRecordRow {
+    pub id: i64,
+    pub bucket_start: String,
+    pub first_seen_at: String,
+    pub last_seen_at: String,
+    pub src_ip: String,
+    pub src_port: i64,
+    pub src_alias_snapshot: String,
+    pub dst_ip: String,
+    pub dst_port: i64,
+    pub dst_alias_snapshot: String,
+    pub proto: String,
+    pub bytes_sent: i64,
+    pub bytes_recv: i64,
+    pub packets_sent: i64,
+    pub packets_recv: i64,
+}
+
 pub async fn get_admin_user(pool: &SqlitePool) -> Result<Option<AdminUserRow>, AppError> {
     let row = sqlx::query_as::<_, AdminUserRow>(
         "SELECT id, username, password_hash, created_at, updated_at FROM admin_users WHERE id = 1",
@@ -260,4 +318,121 @@ pub async fn insert_audit_log(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+pub fn strip_cidr_prefix(value: &str) -> &str {
+    value.split('/').next().unwrap_or(value).trim()
+}
+
+pub async fn list_ip_aliases(pool: &SqlitePool) -> Result<Vec<IpAliasRow>, AppError> {
+    let rows = sqlx::query_as::<_, IpAliasRow>(
+        "SELECT ip, alias, remark, created_at, updated_at FROM ip_aliases ORDER BY ip ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn upsert_ip_alias(
+    pool: &SqlitePool,
+    ip: &str,
+    alias: &str,
+    remark: &str,
+) -> Result<IpAliasRow, AppError> {
+    let now = now_utc_iso();
+    sqlx::query(
+        "INSERT INTO ip_aliases (ip, alias, remark, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(ip) DO UPDATE SET
+             alias = excluded.alias,
+             remark = excluded.remark,
+             updated_at = excluded.updated_at",
+    )
+    .bind(ip)
+    .bind(alias)
+    .bind(remark)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+
+    let row = sqlx::query_as::<_, IpAliasRow>(
+        "SELECT ip, alias, remark, created_at, updated_at FROM ip_aliases WHERE ip = ?",
+    )
+    .bind(ip)
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn delete_ip_alias(pool: &SqlitePool, ip: &str) -> Result<bool, AppError> {
+    let res = sqlx::query("DELETE FROM ip_aliases WHERE ip = ?")
+        .bind(ip)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+const ACL_JOIN_SELECT: &str = "
+    SELECT
+        a.id,
+        a.src_peer_id,
+        sp.alias AS src_alias,
+        sp.tunnel_ip AS src_tunnel_ip,
+        sp.enabled AS src_enabled,
+        a.dst_peer_id,
+        dp.alias AS dst_alias,
+        dp.tunnel_ip AS dst_tunnel_ip,
+        dp.enabled AS dst_enabled,
+        a.bidirectional,
+        a.enabled,
+        a.remark,
+        a.created_at,
+        a.updated_at
+    FROM peer_acls a
+    INNER JOIN peers sp ON sp.id = a.src_peer_id
+    INNER JOIN peers dp ON dp.id = a.dst_peer_id
+";
+
+pub async fn list_peer_acls_joined(pool: &SqlitePool) -> Result<Vec<PeerAclJoinedRow>, AppError> {
+    let sql = format!("{ACL_JOIN_SELECT} ORDER BY a.created_at ASC, a.id ASC");
+    let rows = sqlx::query_as::<_, PeerAclJoinedRow>(&sql)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows)
+}
+
+pub async fn get_peer_acl_joined_by_id(
+    pool: &SqlitePool,
+    id: &str,
+) -> Result<Option<PeerAclJoinedRow>, AppError> {
+    let sql = format!("{ACL_JOIN_SELECT} WHERE a.id = ?");
+    let row = sqlx::query_as::<_, PeerAclJoinedRow>(&sql)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row)
+}
+
+pub async fn list_active_acl_ip_pairs(
+    pool: &SqlitePool,
+) -> Result<Vec<(String, String)>, AppError> {
+    let acls = list_peer_acls_joined(pool).await?;
+    let mut pairs = std::collections::BTreeSet::new();
+    for acl in acls {
+        if !acl.enabled || !acl.src_enabled || !acl.dst_enabled {
+            continue;
+        }
+        let src_ip = strip_cidr_prefix(&acl.src_tunnel_ip);
+        let dst_ip = strip_cidr_prefix(&acl.dst_tunnel_ip);
+        if src_ip.parse::<std::net::Ipv4Addr>().is_ok()
+            && dst_ip.parse::<std::net::Ipv4Addr>().is_ok()
+        {
+            pairs.insert((src_ip.to_string(), dst_ip.to_string()));
+            if acl.bidirectional {
+                pairs.insert((dst_ip.to_string(), src_ip.to_string()));
+            }
+        }
+    }
+    Ok(pairs.into_iter().collect())
 }

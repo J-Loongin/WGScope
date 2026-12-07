@@ -13,7 +13,7 @@ use crate::{
     config_render::{self, ClientConfigParams},
     crypto, db,
     error::AppError,
-    ipam,
+    firewall, ipam,
     routes::interface::peers_to_wg_specs,
     state::AppState,
     wg::{PeerRuntimeStats, WgPeerSpec},
@@ -424,6 +424,7 @@ pub async fn update_peer(
         }
         let _ = peers_to_wg_specs(&enabled_peers);
     }
+    firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
 
     db::insert_audit_log(
         &state.db,
@@ -583,6 +584,7 @@ pub async fn delete_peer(
             .remove_peer(&iface.name, &existing.public_key, &rendered)
             .await?;
     }
+    firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
 
     db::insert_audit_log(
         &state.db,

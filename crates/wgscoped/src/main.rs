@@ -5,7 +5,8 @@ use tracing_subscriber::{EnvFilter, fmt};
 use wgscoped::{
     cli::{Cli, Command, ResetPasswordArgs, ServeArgs},
     crypto, db,
-    firewall::{FirewallDriver, mock::MockFirewall},
+    firewall::{self, FirewallDriver, mock::MockFirewall},
+    flow::{self, FlowCollector, mock::MockFlowCollector},
     routes,
     state::AppState,
     wg::{WireGuardDriver, mock::MockWireGuardDriver},
@@ -16,6 +17,12 @@ use wgscoped::{
     firewall::nftables::NftablesFirewall,
     wg::linux::LinuxWireGuardDriver,
 };
+
+#[cfg(all(target_os = "linux", feature = "ebpf"))]
+use wgscoped::flow::ebpf::EbpfFlowCollector;
+
+#[cfg(all(target_os = "linux", not(feature = "ebpf")))]
+use wgscoped::flow::UnavailableFlowCollector;
 
 #[tokio::main]
 async fn main() {
@@ -40,9 +47,10 @@ async fn main() {
 async fn run_serve(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     let pool = db::init_db(&args.db).await?;
 
-    let (wg, firewall, driver_mode): (
+    let (wg, firewall, flows, driver_mode): (
         Arc<dyn WireGuardDriver>,
         Arc<dyn FirewallDriver>,
+        Arc<dyn FlowCollector>,
         &'static str,
     ) = build_drivers(&args);
 
@@ -50,10 +58,19 @@ async fn run_serve(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         db: pool,
         wg,
         firewall,
+        flows,
         driver_mode,
         secure_cookie: args.secure_cookie,
         wg_conf_path: args.wg_conf,
+        flow_retention_days: args.flow_retention_days,
+        flow_flush_interval_secs: args.flow_flush_interval_secs,
     };
+
+    if let Err(err) = firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await {
+        tracing::warn!(error = %err, "Initial firewall policy sync failed");
+    }
+
+    tokio::spawn(flow::service::run_flow_collector_loop(state.clone()));
 
     let app = routes::build_router(state);
     let listener = tokio::net::TcpListener::bind(&args.listen).await?;
@@ -61,6 +78,8 @@ async fn run_serve(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         listen = %args.listen,
         mode = driver_mode,
         db = %args.db.display(),
+        flow_retention_days = args.flow_retention_days,
+        flow_flush_interval_secs = args.flow_flush_interval_secs,
         "wgscoped listening"
     );
 
@@ -72,23 +91,45 @@ async fn run_serve(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(target_os = "linux")]
+fn build_flow_collector(mock: bool) -> Arc<dyn FlowCollector> {
+    if mock {
+        Arc::new(MockFlowCollector::new())
+    } else {
+        #[cfg(feature = "ebpf")]
+        {
+            Arc::new(EbpfFlowCollector::new("wg0"))
+        }
+        #[cfg(not(feature = "ebpf"))]
+        {
+            Arc::new(UnavailableFlowCollector::new(
+                "wg0",
+                "wgscoped was compiled without the `ebpf` feature",
+            ))
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn build_drivers(
     args: &ServeArgs,
 ) -> (
     Arc<dyn WireGuardDriver>,
     Arc<dyn FirewallDriver>,
+    Arc<dyn FlowCollector>,
     &'static str,
 ) {
     if args.mock {
         (
             Arc::new(MockWireGuardDriver::new()),
             Arc::new(MockFirewall::new()),
+            build_flow_collector(true),
             "mock",
         )
     } else {
         (
             Arc::new(LinuxWireGuardDriver::new(args.wg_conf.clone())),
             Arc::new(NftablesFirewall::new("wg0")),
+            build_flow_collector(false),
             "linux",
         )
     }
@@ -100,14 +141,16 @@ fn build_drivers(
 ) -> (
     Arc<dyn WireGuardDriver>,
     Arc<dyn FirewallDriver>,
+    Arc<dyn FlowCollector>,
     &'static str,
 ) {
     if !args.mock {
-        tracing::warn!("Non-Linux host detected; using mock WireGuard and nftables drivers");
+        tracing::warn!("Non-Linux host detected; using mock WireGuard, nftables, and flow drivers");
     }
     (
         Arc::new(MockWireGuardDriver::new()),
         Arc::new(MockFirewall::new()),
+        Arc::new(MockFlowCollector::new()),
         "mock",
     )
 }

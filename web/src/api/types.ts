@@ -156,3 +156,145 @@ export interface AuditLogListResponse {
   items: AuditLogEntry[];
   total: number;
 }
+
+export type FlowCollectorMode = "ebpf" | "mock" | "unavailable";
+export type FlowProto = "TCP" | "UDP" | "ICMP" | "OTHER";
+export type FlowProtoFilter = "all" | FlowProto;
+export type FlowSort = "last_seen" | "bytes";
+export type FlowRange = "15m" | "1h" | "6h" | "24h" | "7d";
+
+export interface FlowStatusResponse {
+  mode: FlowCollectorMode;
+  attached: boolean;
+  interface: string;
+  active_map_entries: number;
+  retention_days: number;
+  flush_interval_secs: number;
+  last_error: string | null;
+}
+
+export interface FlowRecord {
+  id: number;
+  bucket_start: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  src_ip: string;
+  src_port: number;
+  src_alias_snapshot: string;
+  dst_ip: string;
+  dst_port: number;
+  dst_alias_snapshot: string;
+  proto: string;
+  bytes_sent: number;
+  bytes_recv: number;
+  total_bytes: number;
+  packets_sent: number;
+  packets_recv: number;
+}
+
+export interface FlowListResponse {
+  items: FlowRecord[];
+  total: number;
+}
+
+export interface ListFlowsParams {
+  from?: string;
+  to?: string;
+  src_ip?: string;
+  dst_ip?: string;
+  peer_id?: string;
+  proto?: FlowProtoFilter;
+  port?: number;
+  q?: string;
+  sort?: FlowSort;
+  limit?: number;
+  offset?: number;
+}
+
+export interface FlowTimeseriesPoint {
+  bucket: string;
+  bytes_sent: number;
+  bytes_recv: number;
+  flows: number;
+}
+
+export interface FlowTopEndpoint {
+  ip: string;
+  alias: string;
+  bytes_sent: number;
+  bytes_recv: number;
+  total_bytes: number;
+  flows: number;
+}
+
+export interface FlowTopPort {
+  proto: string;
+  port: number;
+  total_bytes: number;
+  flows: number;
+}
+
+export interface FlowSummaryResponse {
+  range: FlowRange;
+  total_bytes_sent: number;
+  total_bytes_recv: number;
+  total_flows: number;
+  timeseries: FlowTimeseriesPoint[];
+  top_sources: FlowTopEndpoint[];
+  top_destinations: FlowTopEndpoint[];
+  top_ports: FlowTopPort[];
+}
+
+export interface IpAlias {
+  ip: string;
+  alias: string;
+  remark: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IpAliasListResponse {
+  items: IpAlias[];
+}
+
+export interface UpsertIpAliasRequest {
+  ip: string;
+  alias: string;
+  remark?: string;
+}
+
+export interface PeerAclView {
+  id: string;
+  src_peer_id: string;
+  src_alias: string;
+  src_tunnel_ip: string;
+  dst_peer_id: string;
+  dst_alias: string;
+  dst_tunnel_ip: string;
+  bidirectional: boolean;
+  enabled: boolean;
+  active_in_firewall: boolean;
+  remark: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PeerAclListResponse {
+  items: PeerAclView[];
+  nft_isolate_clients: boolean;
+  nft_active: boolean;
+  ip_forward_enabled: boolean;
+}
+
+export interface CreatePeerAclRequest {
+  src_peer_id: string;
+  dst_peer_id: string;
+  bidirectional: boolean;
+  remark?: string;
+}
+
+export interface UpdatePeerAclRequest {
+  bidirectional?: boolean;
+  enabled?: boolean;
+  remark?: string;
+}

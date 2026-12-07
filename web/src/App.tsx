@@ -1,15 +1,31 @@
-import { ClipboardList, LayoutDashboard, LogOut, ServerCog, Shield, Users } from "lucide-react";
+import {
+  Activity,
+  ClipboardList,
+  LayoutDashboard,
+  LogOut,
+  ServerCog,
+  Shield,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, setUnauthorizedHandler } from "./api/client.ts";
-import type { AuthStatusResponse, DriverMode, OverviewResponse } from "./api/types.ts";
+import type {
+  AuthStatusResponse,
+  DriverMode,
+  OverviewResponse,
+  PeerWithRuntime,
+} from "./api/types.ts";
+import { AclsPage } from "./components/AclsPage.tsx";
 import { AuditLogsPage } from "./components/AuditLogsPage.tsx";
 import { AuthGate } from "./components/AuthGate.tsx";
+import { FlowsPage } from "./components/FlowsPage.tsx";
 import { InterfaceSettingsPage } from "./components/InterfaceSettingsPage.tsx";
 import { OverviewPage } from "./components/OverviewPage.tsx";
 import { PeersPage } from "./components/PeersPage.tsx";
 import { DriverModeBadge, InterfaceStateBadge } from "./components/StatusBadges.tsx";
 
-type NavTab = "overview" | "peers" | "interface" | "audit";
+type NavTab = "overview" | "peers" | "flows" | "acls" | "interface" | "audit";
 
 export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -18,6 +34,7 @@ export function App() {
   const [overviewMeta, setOverviewMeta] = useState<OverviewResponse | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [flowFilterPeer, setFlowFilterPeer] = useState<PeerWithRuntime | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const refreshOverviewMeta = useCallback(async () => {
@@ -75,6 +92,7 @@ export function App() {
     } finally {
       setLoggingOut(false);
       setOverviewMeta(null);
+      setFlowFilterPeer(null);
       setAuthStatus((prev) => ({
         initialized: prev?.initialized ?? true,
         authenticated: false,
@@ -134,7 +152,9 @@ export function App() {
   }[] = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "peers", label: "Peers", icon: Users },
-    { id: "interface", label: "Interface & Settings", icon: ServerCog },
+    { id: "flows", label: "Traffic", icon: Activity },
+    { id: "acls", label: "Access Control", icon: ShieldCheck },
+    { id: "interface", label: "Interface", icon: ServerCog },
     { id: "audit", label: "Audit Logs", icon: ClipboardList },
   ];
 
@@ -239,7 +259,20 @@ export function App() {
             <PeersPage
               interfaceConfigured={interfaceConfigured}
               onNavigateToInterface={() => setActiveTab("interface")}
+              onViewFlows={(peer) => {
+                setFlowFilterPeer(peer);
+                setActiveTab("flows");
+              }}
             />
+          )}
+          {activeTab === "flows" && (
+            <FlowsPage
+              peerFilter={flowFilterPeer}
+              onClearPeerFilter={() => setFlowFilterPeer(null)}
+            />
+          )}
+          {activeTab === "acls" && (
+            <AclsPage onNavigateToInterface={() => setActiveTab("interface")} />
           )}
           {activeTab === "interface" && (
             <InterfaceSettingsPage onInterfaceUpdated={() => void refreshOverviewMeta()} />

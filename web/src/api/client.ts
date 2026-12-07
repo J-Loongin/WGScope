@@ -4,17 +4,29 @@ import type {
   AuthStatusResponse,
   AuthUserResponse,
   ConfigPreviewResponse,
+  CreatePeerAclRequest,
   CreatePeerRequest,
+  FlowListResponse,
+  FlowRange,
+  FlowStatusResponse,
+  FlowSummaryResponse,
   HealthResponse,
   InterfaceResponse,
+  IpAlias,
+  IpAliasListResponse,
+  ListFlowsParams,
   OverviewResponse,
+  PeerAclListResponse,
+  PeerAclView,
   PeerListResponse,
   PeerProvisionResponse,
   PeerStatusFilter,
   PeerWithRuntime,
   RebuildInterfaceRequest,
   UpdateInterfaceRequest,
+  UpdatePeerAclRequest,
   UpdatePeerRequest,
+  UpsertIpAliasRequest,
 } from "./types.ts";
 
 export class ApiError extends Error {
@@ -171,4 +183,93 @@ export const api = {
     });
     return request<AuditLogListResponse>(`/api/v1/audit-logs?${params.toString()}`);
   },
+
+  getFlowStatus: (): Promise<FlowStatusResponse> =>
+    request<FlowStatusResponse>("/api/v1/flows/status"),
+
+  listFlows: (query: ListFlowsParams = {}): Promise<FlowListResponse> => {
+    const params = new URLSearchParams();
+    if (query.from) {
+      params.set("from", query.from);
+    }
+    if (query.to) {
+      params.set("to", query.to);
+    }
+    if (query.src_ip?.trim()) {
+      params.set("src_ip", query.src_ip.trim());
+    }
+    if (query.dst_ip?.trim()) {
+      params.set("dst_ip", query.dst_ip.trim());
+    }
+    if (query.peer_id) {
+      params.set("peer_id", query.peer_id);
+    }
+    if (query.proto && query.proto !== "all") {
+      params.set("proto", query.proto);
+    }
+    if (query.port !== undefined && Number.isInteger(query.port) && query.port > 0) {
+      params.set("port", String(query.port));
+    }
+    if (query.q?.trim()) {
+      params.set("q", query.q.trim());
+    }
+    if (query.sort) {
+      params.set("sort", query.sort);
+    }
+    if (query.limit !== undefined) {
+      params.set("limit", String(query.limit));
+    }
+    if (query.offset !== undefined) {
+      params.set("offset", String(query.offset));
+    }
+    const qs = params.toString();
+    return request<FlowListResponse>(`/api/v1/flows${qs ? `?${qs}` : ""}`);
+  },
+
+  getFlowsSummary: (
+    range: FlowRange = "1h",
+    from?: string,
+    to?: string,
+  ): Promise<FlowSummaryResponse> => {
+    const params = new URLSearchParams({ range });
+    if (from) {
+      params.set("from", from);
+    }
+    if (to) {
+      params.set("to", to);
+    }
+    return request<FlowSummaryResponse>(`/api/v1/flows/summary?${params.toString()}`);
+  },
+
+  listAliases: (): Promise<IpAliasListResponse> => request<IpAliasListResponse>("/api/v1/aliases"),
+
+  upsertAlias: (payload: UpsertIpAliasRequest): Promise<IpAlias> =>
+    request<IpAlias>("/api/v1/aliases", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAlias: (ip: string): Promise<void> =>
+    request<void>(`/api/v1/aliases/${encodeURIComponent(ip)}`, {
+      method: "DELETE",
+    }),
+
+  listAcls: (): Promise<PeerAclListResponse> => request<PeerAclListResponse>("/api/v1/acls"),
+
+  createAcl: (payload: CreatePeerAclRequest): Promise<PeerAclView> =>
+    request<PeerAclView>("/api/v1/acls", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateAcl: (id: string, payload: UpdatePeerAclRequest): Promise<PeerAclView> =>
+    request<PeerAclView>(`/api/v1/acls/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAcl: (id: string): Promise<void> =>
+    request<void>(`/api/v1/acls/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 };

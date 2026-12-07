@@ -18,16 +18,31 @@ impl NftablesFirewall {
         }
     }
 
-    fn build_enable_script(&self) -> String {
-        let iface = &self.ifname;
+    pub fn build_policy_script(ifname: &str, allowed_pairs: &[(String, String)]) -> String {
+        let elements_line = if allowed_pairs.is_empty() {
+            String::new()
+        } else {
+            let pairs = allowed_pairs
+                .iter()
+                .map(|(src, dst)| format!("{src} . {dst}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("\t\telements = {{ {pairs} }}\n")
+        };
+
         format!(
             "table inet wgscope\n\
              delete table inet wgscope\n\
              table inet wgscope {{\n\
+             \tset allowed_peer_pairs {{\n\
+             \t\ttype ipv4_addr . ipv4_addr\n\
+             {elements_line}\
+             \t}}\n\
              \tchain forward {{\n\
              \t\ttype filter hook forward priority -10; policy accept;\n\
-             \t\tiifname \"{iface}\" oifname \"{iface}\" ct state established,related accept\n\
-             \t\tiifname \"{iface}\" oifname \"{iface}\" drop\n\
+             \t\tiifname \"{ifname}\" oifname \"{ifname}\" ct state established,related accept\n\
+             \t\tiifname \"{ifname}\" oifname \"{ifname}\" ip saddr . ip daddr @allowed_peer_pairs accept\n\
+             \t\tiifname \"{ifname}\" oifname \"{ifname}\" drop\n\
              \t}}\n\
              }}\n"
         )
@@ -68,9 +83,13 @@ impl NftablesFirewall {
 
 #[async_trait]
 impl FirewallDriver for NftablesFirewall {
-    async fn apply_client_isolation(&self, enabled: bool) -> Result<(), AppError> {
-        if enabled {
-            let script = self.build_enable_script();
+    async fn sync_policy(
+        &self,
+        isolate_clients: bool,
+        allowed_pairs: &[(String, String)],
+    ) -> Result<(), AppError> {
+        if isolate_clients {
+            let script = Self::build_policy_script(&self.ifname, allowed_pairs);
             self.run_nft_script(&script).await
         } else {
             // Delete table if it exists; ignore error if table doesn't exist
@@ -81,7 +100,9 @@ impl FirewallDriver for NftablesFirewall {
                 .map_err(|e| AppError::internal(format!("Failed to run nft: {e}")))?;
             if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                if !stderr.contains("No such file or directory") && !stderr.contains("does not exist") {
+                if !stderr.contains("No such file or directory")
+                    && !stderr.contains("does not exist")
+                {
                     return Err(AppError::internal(format!(
                         "Failed to delete nftables wgscope table: {}",
                         stderr.trim()
@@ -103,5 +124,42 @@ impl FirewallDriver for NftablesFirewall {
         }
         let stdout = String::from_utf8_lossy(&output.stdout);
         Ok(stdout.contains("drop") && stdout.contains(&self.ifname))
+    }
+
+    async fn is_ip_forward_enabled(&self) -> Result<bool, AppError> {
+        match tokio::fs::read_to_string("/proc/sys/net/ipv4/ip_forward").await {
+            Ok(content) => Ok(content.trim() == "1"),
+            Err(err) => {
+                tracing::warn!(error = %err, "Failed to read /proc/sys/net/ipv4/ip_forward");
+                Ok(false)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_policy_script_without_elements_when_empty() {
+        let script = NftablesFirewall::build_policy_script("wg0", &[]);
+        assert!(script.contains("table inet wgscope"));
+        assert!(script.contains("delete table inet wgscope"));
+        assert!(script.contains("type ipv4_addr . ipv4_addr"));
+        assert!(!script.contains("elements ="));
+        assert!(script.contains("iifname \"wg0\" oifname \"wg0\" ct state established,related accept"));
+        assert!(script.contains("iifname \"wg0\" oifname \"wg0\" ip saddr . ip daddr @allowed_peer_pairs accept"));
+        assert!(script.contains("iifname \"wg0\" oifname \"wg0\" drop"));
+    }
+
+    #[test]
+    fn renders_policy_script_with_pairs() {
+        let pairs = vec![
+            ("10.88.0.2".to_string(), "10.88.0.3".to_string()),
+            ("10.88.0.3".to_string(), "10.88.0.2".to_string()),
+        ];
+        let script = NftablesFirewall::build_policy_script("wg0", &pairs);
+        assert!(script.contains("elements = { 10.88.0.2 . 10.88.0.3, 10.88.0.3 . 10.88.0.2 }"));
     }
 }

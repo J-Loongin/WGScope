@@ -2,6 +2,7 @@ devices.yaml
 .env
 .env.*
 /target/
+crates/*/target/
 *.db
 *.db-wal
 *.db-shm
@@ -9,5 +10,7 @@ data/
 web/node_modules/
 web/dist/*
 !web/dist/.gitkeep
+crates/wgscoped/assets/*.o
+!crates/wgscoped/assets/.gitkeep
 web/.vite/
 .DS_Store

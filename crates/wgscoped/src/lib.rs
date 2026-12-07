@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod firewall;
+pub mod flow;
 pub mod ipam;
 pub mod routes;
 pub mod state;

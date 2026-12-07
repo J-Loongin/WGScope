@@ -30,13 +30,21 @@ pub struct ServeArgs {
     #[arg(long, default_value = "/etc/wireguard/wg0.conf")]
     pub wg_conf: PathBuf,
 
-    /// Run with in-memory mock WireGuard and nftables drivers
+    /// Run with in-memory mock WireGuard, nftables, and flow collector drivers
     #[arg(long, default_value_t = false)]
     pub mock: bool,
 
     /// Mark the session cookie with the Secure attribute
     #[arg(long, default_value_t = false)]
     pub secure_cookie: bool,
+
+    /// Number of days to retain 5-tuple flow records in SQLite (minimum 1)
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+    pub flow_retention_days: u64,
+
+    /// Interval in seconds between eBPF/mock flow flushes to SQLite (minimum 1)
+    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..))]
+    pub flow_flush_interval_secs: u64,
 }
 
 #[derive(Debug, clap::Args)]

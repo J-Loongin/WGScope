@@ -1,4 +1,7 @@
+pub mod acls;
+pub mod aliases;
 pub mod audit;
+pub mod flows;
 pub mod health;
 pub mod interface;
 pub mod overview;
@@ -9,7 +12,7 @@ use axum::{
     body::Body,
     http::{StatusCode, Uri, header},
     response::{IntoResponse, Response},
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
 };
 use rust_embed::RustEmbed;
 
@@ -44,6 +47,19 @@ pub fn api_router() -> Router<AppState> {
         )
         .route("/peers/{id}/rotate-keys", post(peers::rotate_keys))
         .route("/audit-logs", get(audit::list_audit_logs))
+        .route("/flows/status", get(flows::get_flow_status))
+        .route("/flows/summary", get(flows::get_flow_summary))
+        .route("/flows", get(flows::list_flows))
+        .route(
+            "/aliases",
+            get(aliases::list_aliases).put(aliases::upsert_alias),
+        )
+        .route("/aliases/{ip}", delete(aliases::delete_alias))
+        .route("/acls", get(acls::list_acls).post(acls::create_acl))
+        .route(
+            "/acls/{id}",
+            patch(acls::update_acl).delete(acls::delete_acl),
+        )
         .fallback(api_not_found)
 }
 

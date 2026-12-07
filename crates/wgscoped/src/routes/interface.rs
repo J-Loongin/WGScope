@@ -5,7 +5,7 @@ use crate::{
     auth::AuthUser,
     config_render, crypto, db,
     error::AppError,
-    ipam,
+    firewall, ipam,
     state::AppState,
     wg::{InterfaceLinkState, WgInterfaceSpec, WgPeerSpec},
 };
@@ -158,10 +158,7 @@ pub async fn update_interface(
         .wg
         .update_interface(&iface_spec, &peer_specs, &rendered)
         .await?;
-    state
-        .firewall
-        .apply_client_isolation(updated.nft_isolate_clients)
-        .await?;
+    firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
 
     db::insert_audit_log(
         &state.db,
@@ -258,10 +255,10 @@ pub async fn rebuild_interface(
         .wg
         .rebuild_interface(&iface_spec, &peer_specs, &rendered)
         .await?;
-    state
-        .firewall
-        .apply_client_isolation(updated.nft_isolate_clients)
-        .await?;
+    firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
+    if let Err(err) = state.flows.attach(&updated.name) {
+        tracing::warn!(error = %err, interface = %updated.name, "Failed to attach flow collector after interface rebuild");
+    }
 
     db::insert_audit_log(
         &state.db,

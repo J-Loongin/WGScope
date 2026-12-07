@@ -1,3 +1,4 @@
 [workspace]
-members = ["crates/wgscoped"]
+members = ["crates/wgscope-common", "crates/wgscoped"]
+exclude = ["crates/wgscope-ebpf"]
 resolver = "2"

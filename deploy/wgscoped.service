@@ -10,9 +10,10 @@ ExecStart=/usr/local/bin/wgscoped serve --listen 127.0.0.1:8080 --db /var/lib/wg
 Restart=on-failure
 RestartSec=5s
 
-# Required for Netlink WireGuard configuration, ip link/addr, and nftables
-AmbientCapabilities=CAP_NET_ADMIN
-CapabilityBoundingSet=CAP_NET_ADMIN
+# Required for Netlink WireGuard, nftables, and TC eBPF flow telemetry
+AmbientCapabilities=CAP_NET_ADMIN CAP_BPF CAP_PERFMON
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_BPF CAP_PERFMON
+LimitMEMLOCK=infinity
 
 StateDirectory=wgscope
 ConfigurationDirectory=wireguard

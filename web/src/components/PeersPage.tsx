@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   Edit3,
@@ -20,6 +21,7 @@ import { PeerStatusBadge, PskBadge } from "./StatusBadges.tsx";
 interface PeersPageProps {
   interfaceConfigured: boolean;
   onNavigateToInterface: () => void;
+  onViewFlows: (peer: PeerWithRuntime) => void;
 }
 
 const STATUS_TABS: { value: PeerStatusFilter; label: string }[] = [
@@ -29,7 +31,11 @@ const STATUS_TABS: { value: PeerStatusFilter; label: string }[] = [
   { value: "disabled", label: "Disabled" },
 ];
 
-export function PeersPage({ interfaceConfigured, onNavigateToInterface }: PeersPageProps) {
+export function PeersPage({
+  interfaceConfigured,
+  onNavigateToInterface,
+  onViewFlows,
+}: PeersPageProps) {
   const [peers, setPeers] = useState<PeerWithRuntime[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<PeerStatusFilter>("all");
@@ -270,6 +276,16 @@ export function PeersPage({ interfaceConfigured, onNavigateToInterface }: PeersP
                       />
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onViewFlows(peer)}
+                    title={`View traffic flows for ${peer.alias}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-300 transition hover:bg-cyan-500/20"
+                  >
+                    <Activity className="h-3.5 w-3.5" />
+                    Flows
+                  </button>
 
                   <button
                     type="button"

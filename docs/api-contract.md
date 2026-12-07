@@ -332,3 +332,234 @@ Response `200`:
   "total": 1
 }
 ```
+
+
+---
+
+# Phase 2 API Contract Additions (Flows, Custom IP Aliases, Peer-to-Peer ACLs)
+
+All Phase 2 routes require an authenticated `wgscope_session` cookie (returning `401 UNAUTHORIZED` when unauthenticated).
+
+---
+
+## Traffic Flows (5-Tuple eBPF Telemetry)
+
+### `GET /api/v1/flows/status`
+Returns eBPF collector / mock collector status.
+Response `200`:
+```json
+{
+  "mode": "ebpf",
+  "attached": true,
+  "interface": "wg0",
+  "active_map_entries": 42,
+  "retention_days": 30,
+  "flush_interval_secs": 10,
+  "last_error": null
+}
+```
+Notes:
+- `mode` is `"ebpf"` | `"mock"` | `"unavailable"`.
+- `last_error` is `string | null`.
+
+### `GET /api/v1/flows`
+Lists 1-minute bucketed bidirectional 5-tuple flow records ordered by `last_seen_at DESC` (or `total_bytes DESC`).
+Query params:
+- `from` (optional ISO-8601 UTC timestamp; defaults to 1 hour ago when both `from` and `to` omitted)
+- `to` (optional ISO-8601 UTC timestamp)
+- `src_ip` (optional exact IPv4 match, e.g. `10.88.0.2`)
+- `dst_ip` (optional exact IPv4 match)
+- `peer_id` (optional peer ID; matches records where either `src_ip` or `dst_ip` equals the peer's IPv4 address without `/32`)
+- `proto` (optional: `all` | `TCP` | `UDP` | `ICMP` | `OTHER`, case-insensitive)
+- `port` (optional u16 matching `dst_port` or `src_port`)
+- `q` (optional case-insensitive substring matching `src_ip`, `dst_ip`, `src_alias_snapshot`, `dst_alias_snapshot`, `proto`, or port string)
+- `sort`: `last_seen` (default) | `bytes`
+- `limit` (default `50`, max `200`), `offset` (default `0`)
+
+Response `200`:
+```json
+{
+  "items": [
+    {
+      "id": 1,
+      "bucket_start": "2026-12-07T04:10:00Z",
+      "first_seen_at": "2026-12-07T04:10:05Z",
+      "last_seen_at": "2026-12-07T04:10:55Z",
+      "src_ip": "10.88.0.2",
+      "src_port": 54120,
+      "src_alias_snapshot": "wg-client",
+      "dst_ip": "10.88.0.1",
+      "dst_port": 22,
+      "dst_alias_snapshot": "wg-server",
+      "proto": "TCP",
+      "bytes_sent": 4096,
+      "bytes_recv": 16384,
+      "total_bytes": 20480,
+      "packets_sent": 18,
+      "packets_recv": 24
+    }
+  ],
+  "total": 1
+}
+```
+
+### `GET /api/v1/flows/summary`
+Aggregated traffic timeseries & Top N breakdown for the selected time range.
+Query params:
+- `range`: `15m` | `1h` (default) | `6h` | `24h` | `7d`
+- `from`, `to` (optional ISO-8601 UTC overrides)
+
+Response `200`:
+```json
+{
+  "range": "1h",
+  "total_bytes_sent": 102400,
+  "total_bytes_recv": 409600,
+  "total_flows": 25,
+  "timeseries": [
+    {
+      "bucket": "2026-12-07T04:10:00Z",
+      "bytes_sent": 4096,
+      "bytes_recv": 16384,
+      "flows": 3
+    }
+  ],
+  "top_sources": [
+    {
+      "ip": "10.88.0.2",
+      "alias": "wg-client",
+      "bytes_sent": 40960,
+      "bytes_recv": 102400,
+      "total_bytes": 143360,
+      "flows": 12
+    }
+  ],
+  "top_destinations": [
+    {
+      "ip": "10.88.0.1",
+      "alias": "wg-server",
+      "bytes_sent": 40960,
+      "bytes_recv": 102400,
+      "total_bytes": 143360,
+      "flows": 12
+    }
+  ],
+  "top_ports": [
+    {
+      "proto": "TCP",
+      "port": 443,
+      "total_bytes": 300000,
+      "flows": 10
+    }
+  ]
+}
+```
+
+---
+
+## Custom IP Aliases
+
+Allows administrators to assign readable aliases to non-peer IPs (such as the `wg0` gateway IP `10.88.0.1`, server LAN services, or external targets) for flow auditing.
+
+### `GET /api/v1/aliases`
+Response `200`:
+```json
+{
+  "items": [
+    {
+      "ip": "10.88.0.1",
+      "alias": "wg-server-gateway",
+      "remark": "Public WireGuard hub",
+      "created_at": "2026-12-07T04:00:00Z",
+      "updated_at": "2026-12-07T04:00:00Z"
+    }
+  ]
+}
+```
+
+### `PUT /api/v1/aliases`
+Creates or updates an IP alias (upserts by IPv4 address). Logs audit entry `alias.upsert`.
+Request:
+```json
+{
+  "ip": "10.88.0.1",
+  "alias": "wg-server-gateway",
+  "remark": "Public WireGuard hub"
+}
+```
+Validation: `ip` must be a valid IPv4 address; `alias` non-empty (trimmed, 1..=64 chars).
+Response `200`: `IpAlias`.
+
+### `DELETE /api/v1/aliases/:ip`
+Deletes custom alias by IPv4 address (404 `NOT_FOUND` if absent). Logs audit entry `alias.delete`.
+Response `204` (empty body).
+
+---
+
+## Peer-to-Peer Whitelist ACLs (`nftables` Named Set)
+
+When `wg_interface.nft_isolate_clients` is `true`, client-to-client forwarding on `wg0` is blocked by default except for pairs explicitly permitted by enabled `peer_acls` rules.
+
+### `PeerAclView` Shape
+```json
+{
+  "id": "uuid-string",
+  "src_peer_id": "peer-a-id",
+  "src_alias": "alice-macbook",
+  "src_tunnel_ip": "10.88.0.2/32",
+  "dst_peer_id": "peer-b-id",
+  "dst_alias": "jump-host",
+  "dst_tunnel_ip": "10.88.0.3/32",
+  "bidirectional": true,
+  "enabled": true,
+  "active_in_firewall": true,
+  "remark": "Allow Alice SSH to jump host",
+  "created_at": "2026-12-07T04:00:00Z",
+  "updated_at": "2026-12-07T04:00:00Z"
+}
+```
+(`active_in_firewall` is `true` when `enabled === true`, both peers are `enabled`, and `nft_isolate_clients === true` & `nft_active === true`.)
+
+### `GET /api/v1/acls`
+Response `200`:
+```json
+{
+  "items": [ /* PeerAclView[] */ ],
+  "nft_isolate_clients": true,
+  "nft_active": true,
+  "ip_forward_enabled": true
+}
+```
+
+### `POST /api/v1/acls`
+Creates a peer-to-peer allow rule, immediately syncs `table inet wgscope` (`allowed_peer_pairs` set), and logs audit entry `acl.create`.
+Request:
+```json
+{
+  "src_peer_id": "peer-a-id",
+  "dst_peer_id": "peer-b-id",
+  "bidirectional": true,
+  "remark": "Allow Alice to jump host"
+}
+```
+Validation:
+- `src_peer_id != dst_peer_id` (`400 VALIDATION_ERROR`).
+- Both peers must exist (`404 NOT_FOUND` if missing).
+- Duplicate `(src_peer_id, dst_peer_id)` pair returns `409 CONFLICT`.
+Response `201`: `PeerAclView`.
+
+### `PATCH /api/v1/acls/:id`
+Updates `bidirectional`, `enabled`, and/or `remark`, immediately syncs `table inet wgscope`, and logs audit entry `acl.update`.
+Request:
+```json
+{
+  "bidirectional": false,
+  "enabled": true,
+  "remark": "One-way only"
+}
+```
+Response `200`: `PeerAclView`.
+
+### `DELETE /api/v1/acls/:id`
+Deletes ACL rule, immediately syncs `table inet wgscope`, and logs audit entry `acl.delete`.
+Response `204` (empty body).
