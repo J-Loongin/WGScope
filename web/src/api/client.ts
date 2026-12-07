@@ -10,6 +10,8 @@ import type {
   FlowRange,
   FlowStatusResponse,
   FlowSummaryResponse,
+  FlowTopologyParams,
+  FlowTopologyResponse,
   HealthResponse,
   InterfaceResponse,
   IpAlias,
@@ -239,6 +241,17 @@ export const api = {
       params.set("to", to);
     }
     return request<FlowSummaryResponse>(`/api/v1/flows/summary?${params.toString()}`);
+  },
+
+  getFlowsTopology: (params: FlowTopologyParams = {}): Promise<FlowTopologyResponse> => {
+    const search = new URLSearchParams({ range: params.range ?? "1h" });
+    if (params.from) {
+      search.set("from", params.from);
+    }
+    if (params.to) {
+      search.set("to", params.to);
+    }
+    return request<FlowTopologyResponse>(`/api/v1/flows/topology?${search.toString()}`);
   },
 
   listAliases: (): Promise<IpAliasListResponse> => request<IpAliasListResponse>("/api/v1/aliases"),

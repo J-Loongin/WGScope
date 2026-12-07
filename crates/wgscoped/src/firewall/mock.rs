@@ -2,12 +2,12 @@ use async_trait::async_trait;
 use std::sync::Mutex;
 
 use crate::error::AppError;
-use crate::firewall::FirewallDriver;
+use crate::firewall::{FirewallAclPolicy, FirewallDriver};
 
 #[derive(Debug)]
 struct MockFirewallState {
     active: bool,
-    allowed_pairs: Vec<(String, String)>,
+    policy: FirewallAclPolicy,
     ip_forward_enabled: bool,
 }
 
@@ -15,7 +15,7 @@ impl Default for MockFirewallState {
     fn default() -> Self {
         Self {
             active: false,
-            allowed_pairs: Vec::new(),
+            policy: FirewallAclPolicy::default(),
             ip_forward_enabled: true,
         }
     }
@@ -32,7 +32,11 @@ impl MockFirewall {
     }
 
     pub fn allowed_pairs(&self) -> Vec<(String, String)> {
-        self.state.lock().unwrap().allowed_pairs.clone()
+        self.state.lock().unwrap().policy.any_pairs.clone()
+    }
+
+    pub fn policy(&self) -> FirewallAclPolicy {
+        self.state.lock().unwrap().policy.clone()
     }
 
     pub fn set_ip_forward_enabled(&self, enabled: bool) {
@@ -45,14 +49,14 @@ impl FirewallDriver for MockFirewall {
     async fn sync_policy(
         &self,
         isolate_clients: bool,
-        allowed_pairs: &[(String, String)],
+        policy: &FirewallAclPolicy,
     ) -> Result<(), AppError> {
         let mut state = self.state.lock().unwrap();
         state.active = isolate_clients;
-        state.allowed_pairs = if isolate_clients {
-            allowed_pairs.to_vec()
+        state.policy = if isolate_clients {
+            policy.clone()
         } else {
-            Vec::new()
+            FirewallAclPolicy::default()
         };
         Ok(())
     }

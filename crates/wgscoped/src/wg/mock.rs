@@ -41,6 +41,13 @@ impl MockWireGuardDriver {
             .stats
             .insert(public_key.to_string(), stats);
     }
+
+    pub fn set_interface_down(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.up = false;
+        state.peers.clear();
+        state.stats.clear();
+    }
 }
 
 #[async_trait]
@@ -68,6 +75,7 @@ impl WireGuardDriver for MockWireGuardDriver {
         state.listen_port = iface.listen_port;
         state.address_cidr = iface.address_cidr.clone();
         state.peers.clear();
+        state.stats.clear();
         for peer in enabled_peers {
             state.peers.insert(peer.public_key.clone(), peer.clone());
         }
@@ -81,8 +89,17 @@ impl WireGuardDriver for MockWireGuardDriver {
         enabled_peers: &[WgPeerSpec],
         rendered_conf: &str,
     ) -> Result<(), AppError> {
-        self.rebuild_interface(iface, enabled_peers, rendered_conf)
-            .await
+        let mut state = self.state.lock().unwrap();
+        state.configured = true;
+        state.up = true;
+        state.listen_port = iface.listen_port;
+        state.address_cidr = iface.address_cidr.clone();
+        state.peers.clear();
+        for peer in enabled_peers {
+            state.peers.insert(peer.public_key.clone(), peer.clone());
+        }
+        state.last_conf = rendered_conf.to_string();
+        Ok(())
     }
 
     async fn upsert_peer(
@@ -105,6 +122,7 @@ impl WireGuardDriver for MockWireGuardDriver {
     ) -> Result<(), AppError> {
         let mut state = self.state.lock().unwrap();
         state.peers.remove(public_key);
+        state.stats.remove(public_key);
         state.last_conf = rendered_conf.to_string();
         Ok(())
     }

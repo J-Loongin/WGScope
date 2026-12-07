@@ -17,6 +17,8 @@ pub struct PeerAclView {
     pub dst_peer_id: String,
     pub dst_alias: String,
     pub dst_tunnel_ip: String,
+    pub proto: String,
+    pub dst_port: Option<u16>,
     pub bidirectional: bool,
     pub enabled: bool,
     pub active_in_firewall: bool,
@@ -40,6 +42,8 @@ fn to_acl_view(
         dst_peer_id: row.dst_peer_id,
         dst_alias: row.dst_alias,
         dst_tunnel_ip: row.dst_tunnel_ip,
+        proto: row.proto,
+        dst_port: row.dst_port.map(|p| p as u16),
         bidirectional: row.bidirectional,
         enabled: row.enabled,
         active_in_firewall,
@@ -47,6 +51,38 @@ fn to_acl_view(
         created_at: row.created_at,
         updated_at: row.updated_at,
     }
+}
+
+fn normalize_proto_and_port(
+    proto_raw: &str,
+    dst_port: Option<i64>,
+) -> Result<(&'static str, Option<i64>), AppError> {
+    let proto = match proto_raw.trim().to_ascii_lowercase().as_str() {
+        "any" => "any",
+        "tcp" => "tcp",
+        "udp" => "udp",
+        "icmp" => "icmp",
+        _ => {
+            return Err(AppError::validation(
+                "proto must be one of: any, tcp, udp, icmp",
+            ));
+        }
+    };
+
+    if let Some(port) = dst_port {
+        if proto != "tcp" && proto != "udp" {
+            return Err(AppError::validation(
+                "dst_port is only valid when proto is tcp or udp",
+            ));
+        }
+        if !(1..=65535).contains(&port) {
+            return Err(AppError::validation(
+                "dst_port must be between 1 and 65535",
+            ));
+        }
+    }
+
+    Ok((proto, dst_port))
 }
 
 #[derive(Serialize)]
@@ -83,10 +119,17 @@ pub async fn list_acls(
 pub struct CreateAclRequest {
     pub src_peer_id: String,
     pub dst_peer_id: String,
+    #[serde(default = "default_proto")]
+    pub proto: String,
+    pub dst_port: Option<i64>,
     #[serde(default = "default_true")]
     pub bidirectional: bool,
     #[serde(default)]
     pub remark: String,
+}
+
+fn default_proto() -> String {
+    "any".to_string()
 }
 
 fn default_true() -> bool {
@@ -112,6 +155,8 @@ pub async fn create_acl(
         ));
     }
 
+    let (proto, dst_port) = normalize_proto_and_port(&req.proto, req.dst_port)?;
+
     let src_peer = db::get_peer_by_id(&state.db, &src_id)
         .await?
         .ok_or_else(|| AppError::not_found("Source peer not found"))?;
@@ -120,15 +165,18 @@ pub async fn create_acl(
         .ok_or_else(|| AppError::not_found("Destination peer not found"))?;
 
     let dup: Option<(String,)> = sqlx::query_as(
-        "SELECT id FROM peer_acls WHERE src_peer_id = ? AND dst_peer_id = ?",
+        "SELECT id FROM peer_acls
+         WHERE src_peer_id = ? AND dst_peer_id = ? AND proto = ? AND COALESCE(dst_port, 0) = COALESCE(?, 0)",
     )
     .bind(&src_id)
     .bind(&dst_id)
+    .bind(proto)
+    .bind(dst_port)
     .fetch_optional(&state.db)
     .await?;
     if dup.is_some() {
         return Err(AppError::conflict(
-            "An ACL rule for this source and destination peer pair already exists",
+            "An ACL rule for this peer pair, protocol, and port already exists",
         ));
     }
 
@@ -137,12 +185,14 @@ pub async fn create_acl(
     let now = db::now_utc_iso();
 
     let insert_res = sqlx::query(
-        "INSERT INTO peer_acls (id, src_peer_id, dst_peer_id, bidirectional, enabled, remark, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
+        "INSERT INTO peer_acls (id, src_peer_id, dst_peer_id, proto, dst_port, bidirectional, enabled, remark, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&src_id)
     .bind(&dst_id)
+    .bind(proto)
+    .bind(dst_port)
     .bind(req.bidirectional)
     .bind(&remark)
     .bind(&now)
@@ -154,7 +204,7 @@ pub async fn create_acl(
         if let sqlx::Error::Database(ref db_err) = err {
             if db_err.is_unique_violation() {
                 return Err(AppError::conflict(
-                    "An ACL rule for this source and destination peer pair already exists",
+                    "An ACL rule for this peer pair, protocol, and port already exists",
                 ));
             }
         }
@@ -172,6 +222,8 @@ pub async fn create_acl(
             "id": id,
             "src_peer_id": src_id,
             "dst_peer_id": dst_id,
+            "proto": proto,
+            "dst_port": dst_port,
             "bidirectional": req.bidirectional,
         }),
     )
@@ -189,8 +241,20 @@ pub async fn create_acl(
     ))
 }
 
+fn deserialize_double_option_i64<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<i64>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 pub struct UpdateAclRequest {
+    pub proto: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option_i64")]
+    pub dst_port: Option<Option<i64>>,
     pub bidirectional: Option<bool>,
     pub enabled: Option<bool>,
     pub remark: Option<String>,
@@ -206,6 +270,30 @@ pub async fn update_acl(
         .await?
         .ok_or_else(|| AppError::not_found("ACL rule not found"))?;
 
+    let proto_candidate = req.proto.unwrap_or_else(|| existing.proto.clone());
+    let dst_port_candidate = match req.dst_port {
+        None => existing.dst_port,
+        Some(opt) => opt,
+    };
+    let (proto, dst_port) = normalize_proto_and_port(&proto_candidate, dst_port_candidate)?;
+
+    let dup: Option<(String,)> = sqlx::query_as(
+        "SELECT id FROM peer_acls
+         WHERE id != ? AND src_peer_id = ? AND dst_peer_id = ? AND proto = ? AND COALESCE(dst_port, 0) = COALESCE(?, 0)",
+    )
+    .bind(&id)
+    .bind(&existing.src_peer_id)
+    .bind(&existing.dst_peer_id)
+    .bind(proto)
+    .bind(dst_port)
+    .fetch_optional(&state.db)
+    .await?;
+    if dup.is_some() {
+        return Err(AppError::conflict(
+            "An ACL rule for this peer pair, protocol, and port already exists",
+        ));
+    }
+
     let bidirectional = req.bidirectional.unwrap_or(existing.bidirectional);
     let enabled = req.enabled.unwrap_or(existing.enabled);
     let remark = match req.remark {
@@ -214,16 +302,29 @@ pub async fn update_acl(
     };
     let now = db::now_utc_iso();
 
-    sqlx::query(
-        "UPDATE peer_acls SET bidirectional = ?, enabled = ?, remark = ?, updated_at = ? WHERE id = ?",
+    let update_res = sqlx::query(
+        "UPDATE peer_acls SET proto = ?, dst_port = ?, bidirectional = ?, enabled = ?, remark = ?, updated_at = ? WHERE id = ?",
     )
+    .bind(proto)
+    .bind(dst_port)
     .bind(bidirectional)
     .bind(enabled)
     .bind(&remark)
     .bind(&now)
     .bind(&id)
     .execute(&state.db)
-    .await?;
+    .await;
+
+    if let Err(err) = update_res {
+        if let sqlx::Error::Database(ref db_err) = err {
+            if db_err.is_unique_violation() {
+                return Err(AppError::conflict(
+                    "An ACL rule for this peer pair, protocol, and port already exists",
+                ));
+            }
+        }
+        return Err(err.into());
+    }
 
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
 
@@ -234,6 +335,8 @@ pub async fn update_acl(
         &format!("{} -> {}", existing.src_alias, existing.dst_alias),
         serde_json::json!({
             "id": id,
+            "proto": proto,
+            "dst_port": dst_port,
             "bidirectional": bidirectional,
             "enabled": enabled,
         }),

@@ -4,6 +4,7 @@ use std::time::Duration;
 use crate::{
     db,
     flow::aggregator::{flush_deltas_to_db, purge_expired_flows},
+    peer_traffic,
     state::AppState,
     wg::InterfaceLinkState,
 };
@@ -43,6 +44,16 @@ pub async fn run_flow_collector_loop(state: AppState) {
 
         if let Ok(iface) = db::get_interface(&state.db).await {
             if iface.configured {
+                if let Err(err) = peer_traffic::sync_peer_traffic_counters(
+                    &state.db,
+                    state.wg.as_ref(),
+                    &iface.name,
+                )
+                .await
+                {
+                    tracing::warn!(error = %err, interface = %iface.name, "Failed to sync peer traffic counters");
+                }
+
                 if let Ok(InterfaceLinkState::Up) = state.wg.interface_state(&iface.name).await {
                     if !state.flows.status().attached {
                         if let Err(err) = state.flows.attach(&iface.name) {

@@ -3,11 +3,13 @@ import {
   AlertTriangle,
   ArrowDownUp,
   ArrowRight,
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   Clock,
   Edit3,
   Layers,
+  Network,
   Plus,
   RefreshCw,
   Search,
@@ -16,7 +18,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, api } from "../api/client.ts";
 import type {
   FlowCollectorMode,
@@ -27,10 +29,13 @@ import type {
   FlowSort,
   FlowStatusResponse,
   FlowSummaryResponse,
+  FlowTopologyResponse,
   IpAlias,
   PeerWithRuntime,
+  TopologyNode,
 } from "../api/types.ts";
 import { formatBytes, formatDateTime, formatRelativeTime } from "../utils/format.ts";
+import { TopologyGraph } from "./TopologyGraph.tsx";
 
 interface FlowsPageProps {
   peerFilter: PeerWithRuntime | null;
@@ -144,6 +149,7 @@ function isValidIpv4(value: string): boolean {
 
 export function FlowsPage({ peerFilter, onClearPeerFilter }: FlowsPageProps) {
   const [range, setRange] = useState<FlowRange>("1h");
+  const [viewMode, setViewMode] = useState<"topology" | "trend">("topology");
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [protoFilter, setProtoFilter] = useState<FlowProtoFilter>("all");
@@ -153,16 +159,20 @@ export function FlowsPage({ peerFilter, onClearPeerFilter }: FlowsPageProps) {
 
   const [status, setStatus] = useState<FlowStatusResponse | null>(null);
   const [summary, setSummary] = useState<FlowSummaryResponse | null>(null);
+  const [topology, setTopology] = useState<FlowTopologyResponse | null>(null);
+  const [selectedTopologyIp, setSelectedTopologyIp] = useState<string | null>(null);
+  const [nodeIpFilter, setNodeIpFilter] = useState<TopologyNode | null>(null);
   const [flows, setFlows] = useState<FlowListResponse>({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aliasesModalOpen, setAliasesModalOpen] = useState(false);
+  const flowTableRef = useRef<HTMLDivElement>(null);
 
   // Reset pagination whenever filters or range change
   useEffect(() => {
     setOffset(0);
-  }, [range, searchQuery, protoFilter, portInput, sortBy, peerFilter?.id]);
+  }, [range, searchQuery, protoFilter, portInput, sortBy, peerFilter?.id, nodeIpFilter?.ip]);
 
   const loadData = useCallback(
     async (isManual = false) => {
@@ -183,16 +193,21 @@ export function FlowsPage({ peerFilter, onClearPeerFilter }: FlowsPageProps) {
           ? parsedPort
           : undefined;
 
+      const activePeerId = peerFilter?.id ?? nodeIpFilter?.peer_id ?? undefined;
+      const effectiveSearch =
+        searchQuery.trim() || (nodeIpFilter && !nodeIpFilter.peer_id ? nodeIpFilter.ip : "");
+
       try {
-        const [flowStatus, flowSummary, flowList] = await Promise.all([
+        const [flowStatus, flowSummary, flowTopology, flowList] = await Promise.all([
           api.getFlowStatus(),
           api.getFlowsSummary(range),
+          api.getFlowsTopology({ range }),
           api.listFlows({
             from: fromIso,
-            peer_id: peerFilter?.id,
+            peer_id: activePeerId,
             proto: protoFilter,
             port: validPort,
-            q: searchQuery,
+            q: effectiveSearch,
             sort: sortBy,
             limit: PAGE_SIZE,
             offset,
@@ -200,6 +215,7 @@ export function FlowsPage({ peerFilter, onClearPeerFilter }: FlowsPageProps) {
         ]);
         setStatus(flowStatus);
         setSummary(flowSummary);
+        setTopology(flowTopology);
         setFlows(flowList);
         setError(null);
       } catch (err) {
@@ -213,8 +229,17 @@ export function FlowsPage({ peerFilter, onClearPeerFilter }: FlowsPageProps) {
         setRefreshing(false);
       }
     },
-    [range, peerFilter?.id, protoFilter, portInput, searchQuery, sortBy, offset],
+    [range, peerFilter?.id, nodeIpFilter, protoFilter, portInput, searchQuery, sortBy, offset],
   );
+
+  function handleFilterFlowsByNode(node: TopologyNode) {
+    if (peerFilter) {
+      onClearPeerFilter();
+    }
+    setNodeIpFilter(node);
+    setOffset(0);
+    flowTableRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -374,8 +399,54 @@ export function FlowsPage({ peerFilter, onClearPeerFilter }: FlowsPageProps) {
         </div>
       )}
 
-      {/* Traffic Trend Chart */}
-      <TrafficTrendChart summary={summary} range={range} loading={loading} />
+      {/* View Switcher: Topology | Trend Chart */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1">
+          <button
+            type="button"
+            onClick={() => setViewMode("topology")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+              viewMode === "topology"
+                ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <Network className="h-3.5 w-3.5" />
+            Topology
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("trend")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+              viewMode === "trend"
+                ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            Trend Chart
+          </button>
+        </div>
+
+        {topology && (
+          <div className="font-mono text-[11px] text-zinc-500">
+            {topology.nodes.length} nodes · {topology.edges.length} edges
+          </div>
+        )}
+      </div>
+
+      {viewMode === "topology" ? (
+        <TopologyGraph
+          topology={topology}
+          range={range}
+          loading={loading}
+          selectedIp={selectedTopologyIp}
+          onSelectIp={setSelectedTopologyIp}
+          onFilterFlowsByNode={handleFilterFlowsByNode}
+        />
+      ) : (
+        <TrafficTrendChart summary={summary} range={range} loading={loading} />
+      )}
 
       {/* Top Talkers & Ports Summary Cards */}
       <div className="grid gap-4 lg:grid-cols-3">
@@ -395,7 +466,10 @@ export function FlowsPage({ peerFilter, onClearPeerFilter }: FlowsPageProps) {
       </div>
 
       {/* 5-Tuple Flow Audit Table */}
-      <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/70">
+      <div
+        ref={flowTableRef}
+        className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/70"
+      >
         <div className="space-y-3 border-b border-zinc-800 px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -414,6 +488,27 @@ export function FlowsPage({ peerFilter, onClearPeerFilter }: FlowsPageProps) {
                     onClick={onClearPeerFilter}
                     aria-label="Clear peer filter"
                     className="rounded-full p-0.5 hover:bg-emerald-500/20"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )}
+              {nodeIpFilter && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-medium text-cyan-300">
+                  <span>
+                    IP:{" "}
+                    <strong className="font-semibold">
+                      {nodeIpFilter.alias || nodeIpFilter.ip}
+                    </strong>{" "}
+                    <span className="font-mono text-[11px] text-cyan-400/90">
+                      ({nodeIpFilter.ip})
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setNodeIpFilter(null)}
+                    aria-label="Clear IP filter"
+                    className="rounded-full p-0.5 hover:bg-cyan-500/20"
                   >
                     <X className="h-3 w-3" />
                   </button>

@@ -13,7 +13,7 @@ use crate::{
     config_render::{self, ClientConfigParams},
     crypto, db,
     error::AppError,
-    firewall, ipam,
+    firewall, ipam, peer_expiry, peer_traffic,
     routes::interface::peers_to_wg_specs,
     state::AppState,
     wg::{PeerRuntimeStats, WgPeerSpec},
@@ -42,6 +42,10 @@ pub struct PeerWithRuntime {
     pub client_allowed_ips: String,
     pub persistent_keepalive: i64,
     pub enabled: bool,
+    pub expires_at: Option<String>,
+    pub expired: bool,
+    pub lifetime_rx_bytes: u64,
+    pub lifetime_tx_bytes: u64,
     pub created_at: String,
     pub updated_at: String,
     pub runtime: PeerRuntimeDto,
@@ -101,6 +105,10 @@ pub fn build_peer_with_runtime(
         },
     };
 
+    let now_dt = DateTime::from_timestamp(now_epoch, 0).unwrap_or_else(db::now_utc);
+    let expired = peer_expiry::is_peer_expired(peer.expires_at.as_deref(), now_dt);
+    let (lifetime_rx_bytes, lifetime_tx_bytes) = peer_traffic::compute_lifetime_bytes(peer, stats);
+
     PeerWithRuntime {
         id: peer.id.clone(),
         alias: peer.alias.clone(),
@@ -111,6 +119,10 @@ pub fn build_peer_with_runtime(
         client_allowed_ips: peer.client_allowed_ips.clone(),
         persistent_keepalive: peer.persistent_keepalive,
         enabled: peer.enabled,
+        expires_at: peer.expires_at.clone(),
+        expired,
+        lifetime_rx_bytes,
+        lifetime_tx_bytes,
         created_at: peer.created_at.clone(),
         updated_at: peer.updated_at.clone(),
         runtime,
@@ -174,6 +186,7 @@ pub async fn list_peers(
             "online" => dto.enabled && dto.runtime.online,
             "offline" => dto.enabled && !dto.runtime.online,
             "disabled" => !dto.enabled,
+            "expired" => dto.expired,
             other => {
                 return Err(AppError::validation(format!(
                     "Invalid status filter: {other}"
@@ -197,6 +210,7 @@ pub struct CreatePeerRequest {
     pub client_allowed_ips: Option<String>,
     pub persistent_keepalive: Option<i64>,
     pub enable_preshared_key: Option<bool>,
+    pub expires_at: Option<String>,
 }
 
 pub async fn create_peer(
@@ -253,6 +267,11 @@ pub async fn create_peer(
     }
 
     let enable_psk = req.enable_preshared_key.unwrap_or(true);
+    let now_dt = db::now_utc();
+    let expires_at = match req.expires_at {
+        Some(raw) => Some(peer_expiry::parse_future_expires_at(&raw, now_dt)?),
+        None => None,
+    };
 
     // Generated in memory ONLY; client_kp.private_key is NEVER persisted or logged.
     let client_kp = crypto::generate_x25519_keypair();
@@ -263,10 +282,10 @@ pub async fn create_peer(
     };
 
     let id = Uuid::new_v4().to_string();
-    let now = db::now_utc_iso();
+    let now = db::format_utc(now_dt);
 
     sqlx::query(
-        "INSERT INTO peers (id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, persistent_keepalive, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+        "INSERT INTO peers (id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, persistent_keepalive, enabled, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&alias)
@@ -276,6 +295,7 @@ pub async fn create_peer(
     .bind(&preshared_key)
     .bind(&client_allowed_ips)
     .bind(persistent_keepalive)
+    .bind(&expires_at)
     .bind(&now)
     .bind(&now)
     .execute(&state.db)
@@ -300,7 +320,10 @@ pub async fn create_peer(
         &auth.username,
         "peer.create",
         &format!("{alias} ({tunnel_ip})"),
-        serde_json::json!({ "has_preshared_key": enable_psk }),
+        serde_json::json!({
+            "has_preshared_key": enable_psk,
+            "expires_at": created.expires_at,
+        }),
     )
     .await?;
 
@@ -330,6 +353,13 @@ pub async fn create_peer(
     ))
 }
 
+fn deserialize_double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 pub struct UpdatePeerRequest {
     pub alias: Option<String>,
@@ -337,6 +367,8 @@ pub struct UpdatePeerRequest {
     pub client_allowed_ips: Option<String>,
     pub persistent_keepalive: Option<i64>,
     pub enabled: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub expires_at: Option<Option<String>>,
 }
 
 pub async fn update_peer(
@@ -384,27 +416,73 @@ pub async fn update_peer(
         None => existing.persistent_keepalive,
     };
 
-    let enabled = req.enabled.unwrap_or(existing.enabled);
-    let now = db::now_utc_iso();
+    let now_dt = db::now_utc();
+    let expires_at = match req.expires_at {
+        None => existing.expires_at.clone(),
+        Some(None) => None,
+        Some(Some(raw)) => Some(peer_expiry::parse_future_expires_at(&raw, now_dt)?),
+    };
 
-    sqlx::query(
-        "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, persistent_keepalive = ?, enabled = ?, updated_at = ? WHERE id = ?",
-    )
-    .bind(&alias)
-    .bind(&remark)
-    .bind(&client_allowed_ips)
-    .bind(persistent_keepalive)
-    .bind(enabled)
-    .bind(&now)
-    .bind(&id)
-    .execute(&state.db)
-    .await?;
+    let enabled = req.enabled.unwrap_or(existing.enabled);
+    if req.enabled == Some(true) && peer_expiry::is_peer_expired(expires_at.as_deref(), now_dt) {
+        return Err(AppError::validation(
+            "Cannot enable an expired peer unless expires_at is cleared or extended into the future",
+        ));
+    }
+
+    let iface = db::get_interface(&state.db).await?;
+    let disabling = existing.enabled && !enabled;
+    if disabling && iface.configured {
+        if let Err(err) = peer_traffic::sync_peer_traffic_counters(
+            &state.db,
+            state.wg.as_ref(),
+            &iface.name,
+        )
+        .await
+        {
+            tracing::warn!(
+                error = %err,
+                interface = %iface.name,
+                "Failed to snapshot peer traffic counters prior to disabling peer"
+            );
+        }
+    }
+
+    let now = db::format_utc(now_dt);
+    if enabled {
+        sqlx::query(
+            "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, persistent_keepalive = ?, enabled = ?, expires_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(&alias)
+        .bind(&remark)
+        .bind(&client_allowed_ips)
+        .bind(persistent_keepalive)
+        .bind(enabled)
+        .bind(&expires_at)
+        .bind(&now)
+        .bind(&id)
+        .execute(&state.db)
+        .await?;
+    } else {
+        sqlx::query(
+            "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, persistent_keepalive = ?, enabled = ?, expires_at = ?, last_kernel_rx_bytes = 0, last_kernel_tx_bytes = 0, updated_at = ? WHERE id = ?",
+        )
+        .bind(&alias)
+        .bind(&remark)
+        .bind(&client_allowed_ips)
+        .bind(persistent_keepalive)
+        .bind(enabled)
+        .bind(&expires_at)
+        .bind(&now)
+        .bind(&id)
+        .execute(&state.db)
+        .await?;
+    }
 
     let updated = db::get_peer_by_id(&state.db, &id)
         .await?
         .ok_or_else(|| AppError::not_found("Peer not found"))?;
 
-    let iface = db::get_interface(&state.db).await?;
     if iface.configured {
         let enabled_peers = db::list_enabled_peers(&state.db).await?;
         let rendered = config_render::render_server_config(&iface, &enabled_peers, false);
@@ -435,6 +513,7 @@ pub async fn update_peer(
             "enabled": updated.enabled,
             "persistent_keepalive": updated.persistent_keepalive,
             "client_allowed_ips": updated.client_allowed_ips,
+            "expires_at": updated.expires_at,
         }),
     )
     .await?;
@@ -488,6 +567,20 @@ pub async fn rotate_keys(
         .enable_preshared_key
         .unwrap_or_else(|| existing.preshared_key.as_ref().is_some_and(|p| !p.is_empty()));
 
+    if let Err(err) = peer_traffic::sync_peer_traffic_counters(
+        &state.db,
+        state.wg.as_ref(),
+        &iface.name,
+    )
+    .await
+    {
+        tracing::warn!(
+            error = %err,
+            interface = %iface.name,
+            "Failed to snapshot peer traffic counters prior to key rotation"
+        );
+    }
+
     // Generated in memory ONLY; private_key is NEVER persisted or logged.
     let new_kp = crypto::generate_x25519_keypair();
     let new_psk = if use_psk {
@@ -498,7 +591,7 @@ pub async fn rotate_keys(
 
     let now = db::now_utc_iso();
     sqlx::query(
-        "UPDATE peers SET public_key = ?, preshared_key = ?, updated_at = ? WHERE id = ?",
+        "UPDATE peers SET public_key = ?, preshared_key = ?, last_kernel_rx_bytes = 0, last_kernel_tx_bytes = 0, updated_at = ? WHERE id = ?",
     )
     .bind(&new_kp.public_key)
     .bind(&new_psk)

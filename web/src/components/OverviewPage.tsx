@@ -19,6 +19,7 @@ import {
   DriverModeBadge,
   InterfaceStateBadge,
   IsolationBadge,
+  PeerExpiryBadge,
   PeerStatusBadge,
   PskBadge,
 } from "./StatusBadges.tsx";
@@ -292,15 +293,17 @@ export function OverviewPage({ onNavigate, onDriverModeDetected }: OverviewPageP
 
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-400">Total Traffic (RX / TX)</span>
+              <span className="text-xs font-medium text-zinc-400">Lifetime Cumulative Traffic</span>
               <ArrowDownUp className="h-4 w-4 text-zinc-500" />
             </div>
-            <div className="mt-2 flex items-baseline gap-2 font-mono text-lg font-semibold text-zinc-100">
-              <span className="text-emerald-400">↓ {formatBytes(stats.total_rx_bytes)}</span>
-              <span className="text-zinc-600">/</span>
+            <div className="mt-2 font-mono text-2xl font-semibold text-zinc-100">
+              {formatBytes(stats.lifetime_rx_bytes + stats.lifetime_tx_bytes)}
+            </div>
+            <div className="mt-1 font-mono text-[11px] text-zinc-400">
+              Session:{" "}
+              <span className="text-emerald-400">↓ {formatBytes(stats.total_rx_bytes)}</span> /{" "}
               <span className="text-cyan-400">↑ {formatBytes(stats.total_tx_bytes)}</span>
             </div>
-            <div className="mt-1 text-[11px] text-zinc-500">Cumulative interface counters</div>
           </div>
         </div>
       )}
@@ -347,6 +350,7 @@ export function OverviewPage({ onNavigate, onDriverModeDetected }: OverviewPageP
                       {peer.tunnel_ip}
                     </span>
                     <PeerStatusBadge peer={peer} />
+                    <PeerExpiryBadge peer={peer} />
                     <PskBadge active={peer.has_preshared_key} />
                   </div>
                   {peer.remark && (
@@ -371,11 +375,13 @@ export function OverviewPage({ onNavigate, onDriverModeDetected }: OverviewPageP
                   </div>
                   <div className="text-right">
                     <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                      RX / TX
+                      Lifetime RX / TX
                     </div>
                     <div className="font-mono text-zinc-300">
-                      <span className="text-emerald-400">{formatBytes(peer.runtime.rx_bytes)}</span>{" "}
-                      / <span className="text-cyan-400">{formatBytes(peer.runtime.tx_bytes)}</span>
+                      <span className="text-emerald-400">
+                        {formatBytes(peer.lifetime_rx_bytes)}
+                      </span>{" "}
+                      / <span className="text-cyan-400">{formatBytes(peer.lifetime_tx_bytes)}</span>
                     </div>
                   </div>
                 </div>

@@ -1,6 +1,6 @@
 export type DriverMode = "linux" | "mock";
 export type InterfaceState = "up" | "down" | "unconfigured";
-export type PeerStatusFilter = "all" | "online" | "offline" | "disabled";
+export type PeerStatusFilter = "all" | "online" | "offline" | "disabled" | "expired";
 
 export interface ApiErrorEnvelope {
   error: {
@@ -43,6 +43,8 @@ export interface OverviewStats {
   online_peers: number;
   total_rx_bytes: number;
   total_tx_bytes: number;
+  lifetime_rx_bytes: number;
+  lifetime_tx_bytes: number;
 }
 
 export interface OverviewResponse {
@@ -107,6 +109,10 @@ export interface PeerWithRuntime {
   client_allowed_ips: string;
   persistent_keepalive: number;
   enabled: boolean;
+  expires_at: string | null;
+  expired: boolean;
+  lifetime_rx_bytes: number;
+  lifetime_tx_bytes: number;
   created_at: string;
   updated_at: string;
   runtime: PeerRuntime;
@@ -123,6 +129,7 @@ export interface CreatePeerRequest {
   client_allowed_ips?: string;
   persistent_keepalive?: number;
   enable_preshared_key?: boolean;
+  expires_at?: string | null;
 }
 
 export interface UpdatePeerRequest {
@@ -131,6 +138,7 @@ export interface UpdatePeerRequest {
   client_allowed_ips?: string;
   persistent_keepalive?: number;
   enabled?: boolean;
+  expires_at?: string | null;
 }
 
 export interface ProvisioningPayload {
@@ -263,6 +271,47 @@ export interface UpsertIpAliasRequest {
   remark?: string;
 }
 
+export type TopologyNodeRole = "hub" | "peer" | "external";
+
+export interface TopologyNode {
+  ip: string;
+  alias: string;
+  role: TopologyNodeRole;
+  peer_id: string | null;
+  online: boolean;
+  enabled: boolean;
+  bytes_sent: number;
+  bytes_recv: number;
+  total_bytes: number;
+  flow_count: number;
+}
+
+export interface TopologyEdge {
+  src_ip: string;
+  src_alias: string;
+  dst_ip: string;
+  dst_alias: string;
+  bytes_sent: number;
+  bytes_recv: number;
+  total_bytes: number;
+  flow_count: number;
+  protocols: string[];
+}
+
+export interface FlowTopologyResponse {
+  range: FlowRange;
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+}
+
+export interface FlowTopologyParams {
+  range?: FlowRange;
+  from?: string;
+  to?: string;
+}
+
+export type AclProtocol = "any" | "tcp" | "udp" | "icmp";
+
 export interface PeerAclView {
   id: string;
   src_peer_id: string;
@@ -271,6 +320,8 @@ export interface PeerAclView {
   dst_peer_id: string;
   dst_alias: string;
   dst_tunnel_ip: string;
+  proto: AclProtocol;
+  dst_port: number | null;
   bidirectional: boolean;
   enabled: boolean;
   active_in_firewall: boolean;
@@ -289,12 +340,19 @@ export interface PeerAclListResponse {
 export interface CreatePeerAclRequest {
   src_peer_id: string;
   dst_peer_id: string;
+  proto?: AclProtocol;
+  dst_port?: number | null;
   bidirectional: boolean;
   remark?: string;
 }
 
 export interface UpdatePeerAclRequest {
+  proto?: AclProtocol;
+  dst_port?: number | null;
   bidirectional?: boolean;
   enabled?: boolean;
   remark?: string;
 }
+
+export type CreateAclRequest = CreatePeerAclRequest;
+export type UpdateAclRequest = UpdatePeerAclRequest;

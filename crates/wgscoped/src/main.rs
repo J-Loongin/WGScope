@@ -5,9 +5,9 @@ use tracing_subscriber::{EnvFilter, fmt};
 use wgscoped::{
     cli::{Cli, Command, ResetPasswordArgs, ServeArgs},
     crypto, db,
-    firewall::{self, FirewallDriver, mock::MockFirewall},
+    firewall::{FirewallDriver, mock::MockFirewall},
     flow::{self, FlowCollector, mock::MockFlowCollector},
-    routes,
+    peer_expiry, routes,
     state::AppState,
     wg::{WireGuardDriver, mock::MockWireGuardDriver},
 };
@@ -64,13 +64,13 @@ async fn run_serve(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         wg_conf_path: args.wg_conf,
         flow_retention_days: args.flow_retention_days,
         flow_flush_interval_secs: args.flow_flush_interval_secs,
+        peer_expiry_check_secs: args.peer_expiry_check_secs,
     };
 
-    if let Err(err) = firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await {
-        tracing::warn!(error = %err, "Initial firewall policy sync failed");
-    }
+    wgscoped::boot_reconcile(&state).await;
 
     tokio::spawn(flow::service::run_flow_collector_loop(state.clone()));
+    tokio::spawn(peer_expiry::run_peer_expiry_loop(state.clone()));
 
     let app = routes::build_router(state);
     let listener = tokio::net::TcpListener::bind(&args.listen).await?;
@@ -80,6 +80,7 @@ async fn run_serve(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         db = %args.db.display(),
         flow_retention_days = args.flow_retention_days,
         flow_flush_interval_secs = args.flow_flush_interval_secs,
+        peer_expiry_check_secs = args.peer_expiry_check_secs,
         "wgscoped listening"
     );
 

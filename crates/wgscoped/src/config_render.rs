@@ -153,6 +153,11 @@ mod tests {
             client_allowed_ips: "10.88.0.0/24".into(),
             persistent_keepalive: 25,
             enabled: true,
+            expires_at: None,
+            total_rx_bytes: 0,
+            total_tx_bytes: 0,
+            last_kernel_rx_bytes: 0,
+            last_kernel_tx_bytes: 0,
             created_at: "2026-12-07T00:00:00Z".into(),
             updated_at: "2026-12-07T00:00:00Z".into(),
         };

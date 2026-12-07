@@ -563,3 +563,134 @@ Response `200`: `PeerAclView`.
 ### `DELETE /api/v1/acls/:id`
 Deletes ACL rule, immediately syncs `table inet wgscope`, and logs audit entry `acl.delete`.
 Response `204` (empty body).
+
+
+---
+
+# Phase 3 API Contract Additions (Boot Reconciliation, L4 ACLs, Peer Expiry, Persistent Peer Traffic, Traffic Topology)
+
+All Phase 3 additions preserve full backwards compatibility with Phase 1 & Phase 2 endpoints and require an authenticated `wgscope_session` cookie.
+
+---
+
+## Persistent Peer Traffic & Peer Expiration
+
+### `PeerWithRuntime` Additions
+Each peer object returned by `GET /api/v1/peers`, `POST /api/v1/peers`, `PATCH /api/v1/peers/:id`, and `POST /api/v1/peers/:id/rotate-keys` includes:
+- `expires_at`: `string | null` (ISO-8601 UTC timestamp, or `null` if never expires)
+- `expired`: `boolean` (`true` when `expires_at` is non-null and `expires_at <= now`)
+- `lifetime_rx_bytes`: `number` (persisted historical cumulative RX bytes across reboots/`wg0` rebuilds/rotations + current unsynced kernel delta)
+- `lifetime_tx_bytes`: `number` (persisted historical cumulative TX bytes across reboots/`wg0` rebuilds/rotations + current unsynced kernel delta)
+- Existing `runtime.rx_bytes` and `runtime.tx_bytes` continue to report the current kernel session counters.
+
+### `OverviewResponse.stats` Additions
+`GET /api/v1/overview` `stats` object includes:
+- `lifetime_rx_bytes`: `number` (sum of `lifetime_rx_bytes` across all peers)
+- `lifetime_tx_bytes`: `number` (sum of `lifetime_tx_bytes` across all peers)
+
+### `GET /api/v1/peers`
+Adds `expired` to allowed `status` filter values:
+- `status`: `all` (default) | `online` | `offline` | `disabled` | `expired`
+
+### `POST /api/v1/peers`
+Accepts optional `expires_at?: string | null`:
+- If `null` or omitted, peer never expires.
+- If non-null string, must parse as ISO-8601 UTC timestamp strictly in the future (`> now`), otherwise returns `400 VALIDATION_ERROR`.
+
+### `PATCH /api/v1/peers/:id`
+Accepts optional `expires_at?: string | null`:
+- Omitted: leave `expires_at` unchanged.
+- `null`: clear `expires_at` (never expires).
+- `string`: set `expires_at` (must parse as ISO-8601 UTC strictly in the future).
+- Attempting to set `enabled: true` when the peer is expired (and `expires_at` is not cleared or extended to the future in the same request) returns `400 VALIDATION_ERROR`.
+- Disabling a peer snapshots its current kernel RX/TX delta into `total_rx_bytes`/`total_tx_bytes` and resets `last_kernel_rx_bytes`/`last_kernel_tx_bytes` to `0` before removing it from `wg0`.
+
+### Background Expiry & Boot Reconciliation
+- On startup (before HTTP bind), `wgscoped` sweeps expired peers (`peer.expire` audit log, `actor: "system"`), brings up `wg0` if `wg_interface.configured == 1` and kernel `wg0` link is down/missing (`interface.boot_reconcile` audit log, `actor: "system"`), syncs `nftables`, and starts the background `peer_expiry` sweep loop (`--peer-expiry-check-secs`, default `30`).
+
+---
+
+## Port / Protocol-Granular Peer ACLs
+
+### `PeerAclView` Additions
+Each ACL item includes:
+- `proto`: `"any" | "tcp" | "udp" | "icmp"` (default `"any"`)
+- `dst_port`: `number | null` (`1..=65535`, only valid when `proto` is `"tcp"` or `"udp"`; `null` means all ports)
+
+### `POST /api/v1/acls`
+Request additions:
+```json
+{
+  "src_peer_id": "peer-a-id",
+  "dst_peer_id": "peer-b-id",
+  "proto": "tcp",
+  "dst_port": 22,
+  "bidirectional": false,
+  "remark": "Allow Alice SSH to jump host"
+}
+```
+Validation:
+- `proto` defaults to `"any"`; case-insensitive `"any" | "tcp" | "udp" | "icmp"`, otherwise `400 VALIDATION_ERROR`.
+- `dst_port`: if provided and non-null, must be `1..=65535` AND `proto` must be `"tcp"` or `"udp"` (setting `dst_port` with `"any"` or `"icmp"` returns `400 VALIDATION_ERROR`).
+- Uniqueness key is `(src_peer_id, dst_peer_id, proto, COALESCE(dst_port, 0))`; duplicate returns `409 CONFLICT`.
+
+### `PATCH /api/v1/acls/:id`
+Accepts optional `proto?: "any" | "tcp" | "udp" | "icmp"` and optional `dst_port?: number | null` in addition to `bidirectional`, `enabled`, `remark`. Validates resulting `(proto, dst_port)` pair and uniqueness (`409 CONFLICT` on collision), then atomically syncs `table inet wgscope`.
+
+---
+
+## Traffic Topology
+
+### `GET /api/v1/flows/topology`
+Query params:
+- `range`: `15m` | `1h` (default) | `6h` | `24h` | `7d`
+- `from`, `to` (optional ISO-8601 UTC overrides)
+
+Response `200`:
+```json
+{
+  "range": "1h",
+  "nodes": [
+    {
+      "ip": "10.88.0.1",
+      "alias": "wg0-server",
+      "role": "hub",
+      "peer_id": null,
+      "online": true,
+      "enabled": true,
+      "bytes_sent": 4096,
+      "bytes_recv": 8192,
+      "total_bytes": 12288,
+      "flow_count": 5
+    },
+    {
+      "ip": "10.88.0.2",
+      "alias": "wg-client",
+      "role": "peer",
+      "peer_id": "uuid...",
+      "online": true,
+      "enabled": true,
+      "bytes_sent": 8192,
+      "bytes_recv": 4096,
+      "total_bytes": 12288,
+      "flow_count": 5
+    }
+  ],
+  "edges": [
+    {
+      "src_ip": "10.88.0.2",
+      "src_alias": "wg-client",
+      "dst_ip": "10.88.0.1",
+      "dst_alias": "wg-server",
+      "bytes_sent": 8192,
+      "bytes_recv": 4096,
+      "total_bytes": 12288,
+      "flow_count": 5,
+      "protocols": ["TCP:22", "ICMP"]
+    }
+  ]
+}
+```
+Notes:
+- `role` is `"hub"` for the `wg0` interface host IP, `"peer"` for configured WireGuard peers, and `"external"` for any other observed IP in `flow_records`.
+- `protocols` lists distinct `"PROTO:PORT"` (or `"ICMP"` / `"OTHER"`) strings ordered by total bytes descending (capped at top 8).

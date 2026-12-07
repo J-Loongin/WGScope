@@ -14,8 +14,70 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, api } from "../api/client.ts";
-import type { PeerAclListResponse, PeerAclView, PeerWithRuntime } from "../api/types.ts";
+import type {
+  AclProtocol,
+  PeerAclListResponse,
+  PeerAclView,
+  PeerWithRuntime,
+} from "../api/types.ts";
 import { SelectDropdown, type SelectOption } from "./SelectDropdown.tsx";
+
+const ACL_PROTO_OPTIONS: SelectOption[] = [
+  { value: "any", label: "Any", sublabel: "All protocols" },
+  { value: "tcp", label: "TCP", sublabel: "L4 TCP" },
+  { value: "udp", label: "UDP", sublabel: "L4 UDP" },
+  { value: "icmp", label: "ICMP", sublabel: "Ping / Control" },
+];
+
+const PORT_PRESETS: { port: number; label: string }[] = [
+  { port: 22, label: "22 SSH" },
+  { port: 80, label: "80 HTTP" },
+  { port: 443, label: "443 HTTPS" },
+  { port: 3306, label: "3306 MySQL" },
+  { port: 5432, label: "5432 PG" },
+];
+
+function formatAclProtoPort(proto: AclProtocol, dstPort: number | null): string {
+  const upper = proto.toUpperCase();
+  if (proto === "tcp" || proto === "udp") {
+    return dstPort !== null ? `${upper}:${dstPort}` : `${upper}:*`;
+  }
+  return upper;
+}
+
+function aclProtoBadgeClass(proto: AclProtocol): string {
+  if (proto === "tcp") {
+    return "border-cyan-500/30 bg-cyan-500/10 text-cyan-300";
+  }
+  if (proto === "udp") {
+    return "border-violet-500/30 bg-violet-500/10 text-violet-300";
+  }
+  if (proto === "icmp") {
+    return "border-amber-500/30 bg-amber-500/10 text-amber-300";
+  }
+  return "border-zinc-700 bg-zinc-800/80 text-zinc-300";
+}
+
+function parseDstPort(
+  proto: AclProtocol,
+  rawPort: string,
+): { valid: boolean; value: number | null; error?: string } {
+  if (proto !== "tcp" && proto !== "udp") {
+    return { valid: true, value: null };
+  }
+  const trimmed = rawPort.trim();
+  if (!trimmed) {
+    return { valid: true, value: null };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { valid: false, value: null, error: "Destination port must be an integer (1–65535)." };
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (parsed < 1 || parsed > 65535) {
+    return { valid: false, value: null, error: "Destination port must be between 1 and 65535." };
+  }
+  return { valid: true, value: parsed };
+}
 
 interface AclsPageProps {
   onNavigateToInterface: () => void;
@@ -249,6 +311,7 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
               <thead>
                 <tr className="border-b border-zinc-800 bg-zinc-950/60 text-[11px] uppercase tracking-wider text-zinc-500">
                   <th className="px-4 py-3 font-medium">Source ↔/→ Destination</th>
+                  <th className="px-4 py-3 font-medium">Protocol / Port</th>
                   <th className="px-4 py-3 font-medium">Direction</th>
                   <th className="px-4 py-3 font-medium">Firewall Status</th>
                   <th className="px-4 py-3 font-medium">Enabled</th>
@@ -291,6 +354,14 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
                           </div>
                         </div>
                       </div>
+                    </td>
+
+                    <td className="whitespace-nowrap px-4 py-3.5">
+                      <span
+                        className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${aclProtoBadgeClass(acl.proto)}`}
+                      >
+                        {formatAclProtoPort(acl.proto, acl.dst_port)}
+                      </span>
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-3.5">
@@ -434,7 +505,10 @@ function CreateAclModal({
 }) {
   const [srcPeerId, setSrcPeerId] = useState(peers[0]?.id ?? "");
   const [dstPeerId, setDstPeerId] = useState(peers[1]?.id ?? "");
+  const [proto, setProto] = useState<AclProtocol>("any");
+  const [dstPort, setDstPort] = useState("");
   const [bidirectional, setBidirectional] = useState(true);
+  const [bidirectionalTouched, setBidirectionalTouched] = useState(false);
   const [remark, setRemark] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -462,6 +536,28 @@ function CreateAclModal({
     }
   }
 
+  function handleProtoChange(nextValue: string) {
+    const nextProto = nextValue as AclProtocol;
+    setProto(nextProto);
+    if (nextProto !== "tcp" && nextProto !== "udp") {
+      setDstPort("");
+    }
+  }
+
+  function handlePortChange(nextPort: string) {
+    setDstPort(nextPort);
+    if (nextPort.trim() && !bidirectionalTouched) {
+      setBidirectional(false);
+    }
+  }
+
+  function handlePresetClick(port: number) {
+    setDstPort(String(port));
+    if (!bidirectionalTouched) {
+      setBidirectional(false);
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -475,11 +571,19 @@ function CreateAclModal({
       return;
     }
 
+    const portResult = parseDstPort(proto, dstPort);
+    if (!portResult.valid) {
+      setError(portResult.error ?? "Invalid destination port.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       await api.createAcl({
         src_peer_id: srcPeerId,
         dst_peer_id: dstPeerId,
+        proto,
+        dst_port: portResult.value,
         bidirectional,
         remark: remark.trim(),
       });
@@ -494,6 +598,8 @@ function CreateAclModal({
       setSubmitting(false);
     }
   }
+
+  const showPortInput = proto === "tcp" || proto === "udp";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
@@ -562,6 +668,76 @@ function CreateAclModal({
             />
           </div>
 
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="acl-proto"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                Protocol
+              </label>
+              <SelectDropdown
+                id="acl-proto"
+                value={proto}
+                onChange={handleProtoChange}
+                options={ACL_PROTO_OPTIONS}
+              />
+            </div>
+
+            {showPortInput && (
+              <div>
+                <label
+                  htmlFor="acl-dst-port"
+                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                >
+                  Destination Port (Optional)
+                </label>
+                <input
+                  id="acl-dst-port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={dstPort}
+                  onChange={(e) => handlePortChange(e.target.value)}
+                  placeholder="All ports (*)"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+
+          {showPortInput && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] text-zinc-500">Presets:</span>
+              {PORT_PRESETS.map((preset) => {
+                const active = dstPort.trim() === String(preset.port);
+                return (
+                  <button
+                    key={preset.port}
+                    type="button"
+                    onClick={() => handlePresetClick(preset.port)}
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
+                      active
+                        ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-200"
+                        : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+              {dstPort.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setDstPort("")}
+                  className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200"
+                >
+                  All ports
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-4 py-3">
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
@@ -576,7 +752,10 @@ function CreateAclModal({
               type="button"
               role="switch"
               aria-checked={bidirectional}
-              onClick={() => setBidirectional((v) => !v)}
+              onClick={() => {
+                setBidirectionalTouched(true);
+                setBidirectional((v) => !v);
+              }}
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
                 bidirectional ? "bg-emerald-500" : "bg-zinc-700"
               }`}
@@ -637,17 +816,36 @@ function EditAclModal({
   onClose: () => void;
   onUpdated: (updated: PeerAclView) => void;
 }) {
+  const [proto, setProto] = useState<AclProtocol>(acl.proto);
+  const [dstPort, setDstPort] = useState(acl.dst_port !== null ? String(acl.dst_port) : "");
   const [bidirectional, setBidirectional] = useState(acl.bidirectional);
   const [remark, setRemark] = useState(acl.remark);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  function handleProtoChange(nextValue: string) {
+    const nextProto = nextValue as AclProtocol;
+    setProto(nextProto);
+    if (nextProto !== "tcp" && nextProto !== "udp") {
+      setDstPort("");
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+
+    const portResult = parseDstPort(proto, dstPort);
+    if (!portResult.valid) {
+      setError(portResult.error ?? "Invalid destination port.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const updated = await api.updateAcl(acl.id, {
+        proto,
+        dst_port: portResult.value,
         bidirectional,
         remark: remark.trim(),
       });
@@ -662,6 +860,8 @@ function EditAclModal({
       setSubmitting(false);
     }
   }
+
+  const showPortInput = proto === "tcp" || proto === "udp";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
@@ -688,6 +888,76 @@ function EditAclModal({
             <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
               <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
               <span>{error}</span>
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="edit-acl-proto"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                Protocol
+              </label>
+              <SelectDropdown
+                id="edit-acl-proto"
+                value={proto}
+                onChange={handleProtoChange}
+                options={ACL_PROTO_OPTIONS}
+              />
+            </div>
+
+            {showPortInput && (
+              <div>
+                <label
+                  htmlFor="edit-acl-dst-port"
+                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                >
+                  Destination Port (Optional)
+                </label>
+                <input
+                  id="edit-acl-dst-port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={dstPort}
+                  onChange={(e) => setDstPort(e.target.value)}
+                  placeholder="All ports (*)"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+
+          {showPortInput && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] text-zinc-500">Presets:</span>
+              {PORT_PRESETS.map((preset) => {
+                const active = dstPort.trim() === String(preset.port);
+                return (
+                  <button
+                    key={preset.port}
+                    type="button"
+                    onClick={() => setDstPort(String(preset.port))}
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
+                      active
+                        ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-200"
+                        : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+              {dstPort.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setDstPort("")}
+                  className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200"
+                >
+                  All ports
+                </button>
+              )}
             </div>
           )}
 

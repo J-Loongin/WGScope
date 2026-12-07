@@ -114,6 +114,11 @@ pub struct PeerRow {
     pub client_allowed_ips: String,
     pub persistent_keepalive: i64,
     pub enabled: bool,
+    pub expires_at: Option<String>,
+    pub total_rx_bytes: i64,
+    pub total_tx_bytes: i64,
+    pub last_kernel_rx_bytes: i64,
+    pub last_kernel_tx_bytes: i64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -142,6 +147,8 @@ pub struct PeerAclRow {
     pub id: String,
     pub src_peer_id: String,
     pub dst_peer_id: String,
+    pub proto: String,
+    pub dst_port: Option<i64>,
     pub bidirectional: bool,
     pub enabled: bool,
     pub remark: String,
@@ -160,6 +167,8 @@ pub struct PeerAclJoinedRow {
     pub dst_alias: String,
     pub dst_tunnel_ip: String,
     pub dst_enabled: bool,
+    pub proto: String,
+    pub dst_port: Option<i64>,
     pub bidirectional: bool,
     pub enabled: bool,
     pub remark: String,
@@ -272,31 +281,42 @@ pub async fn get_interface(pool: &SqlitePool) -> Result<WgInterfaceRow, AppError
     Ok(row)
 }
 
+const PEER_SELECT_COLS: &str = "id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, persistent_keepalive, enabled, expires_at, total_rx_bytes, total_tx_bytes, last_kernel_rx_bytes, last_kernel_tx_bytes, created_at, updated_at";
+
 pub async fn list_peers(pool: &SqlitePool) -> Result<Vec<PeerRow>, AppError> {
-    let rows = sqlx::query_as::<_, PeerRow>(
-        "SELECT id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, persistent_keepalive, enabled, created_at, updated_at FROM peers ORDER BY created_at ASC, id ASC",
-    )
-    .fetch_all(pool)
-    .await?;
+    let sql = format!("SELECT {PEER_SELECT_COLS} FROM peers ORDER BY created_at ASC, id ASC");
+    let rows = sqlx::query_as::<_, PeerRow>(&sql)
+        .fetch_all(pool)
+        .await?;
     Ok(rows)
 }
 
 pub async fn list_enabled_peers(pool: &SqlitePool) -> Result<Vec<PeerRow>, AppError> {
-    let rows = sqlx::query_as::<_, PeerRow>(
-        "SELECT id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, persistent_keepalive, enabled, created_at, updated_at FROM peers WHERE enabled = 1 ORDER BY created_at ASC, id ASC",
-    )
-    .fetch_all(pool)
-    .await?;
+    let sql = format!(
+        "SELECT {PEER_SELECT_COLS} FROM peers WHERE enabled = 1 ORDER BY created_at ASC, id ASC"
+    );
+    let rows = sqlx::query_as::<_, PeerRow>(&sql)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows)
+}
+
+pub async fn list_enabled_peers_with_expiry(pool: &SqlitePool) -> Result<Vec<PeerRow>, AppError> {
+    let sql = format!(
+        "SELECT {PEER_SELECT_COLS} FROM peers WHERE enabled = 1 AND expires_at IS NOT NULL ORDER BY created_at ASC, id ASC"
+    );
+    let rows = sqlx::query_as::<_, PeerRow>(&sql)
+        .fetch_all(pool)
+        .await?;
     Ok(rows)
 }
 
 pub async fn get_peer_by_id(pool: &SqlitePool, id: &str) -> Result<Option<PeerRow>, AppError> {
-    let row = sqlx::query_as::<_, PeerRow>(
-        "SELECT id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, persistent_keepalive, enabled, created_at, updated_at FROM peers WHERE id = ?",
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
+    let sql = format!("SELECT {PEER_SELECT_COLS} FROM peers WHERE id = ?");
+    let row = sqlx::query_as::<_, PeerRow>(&sql)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
     Ok(row)
 }
 
@@ -384,6 +404,8 @@ const ACL_JOIN_SELECT: &str = "
         dp.alias AS dst_alias,
         dp.tunnel_ip AS dst_tunnel_ip,
         dp.enabled AS dst_enabled,
+        a.proto,
+        a.dst_port,
         a.bidirectional,
         a.enabled,
         a.remark,
@@ -414,25 +436,67 @@ pub async fn get_peer_acl_joined_by_id(
     Ok(row)
 }
 
-pub async fn list_active_acl_ip_pairs(
+pub async fn list_active_acl_policy(
     pool: &SqlitePool,
-) -> Result<Vec<(String, String)>, AppError> {
+) -> Result<crate::firewall::FirewallAclPolicy, AppError> {
+    use std::collections::BTreeSet;
     let acls = list_peer_acls_joined(pool).await?;
-    let mut pairs = std::collections::BTreeSet::new();
+
+    let mut any_pairs = BTreeSet::new();
+    let mut icmp_pairs = BTreeSet::new();
+    let mut tcp_all_ports_pairs = BTreeSet::new();
+    let mut udp_all_ports_pairs = BTreeSet::new();
+    let mut tcp_port_rules = BTreeSet::new();
+    let mut udp_port_rules = BTreeSet::new();
+
     for acl in acls {
         if !acl.enabled || !acl.src_enabled || !acl.dst_enabled {
             continue;
         }
         let src_ip = strip_cidr_prefix(&acl.src_tunnel_ip);
         let dst_ip = strip_cidr_prefix(&acl.dst_tunnel_ip);
-        if src_ip.parse::<std::net::Ipv4Addr>().is_ok()
-            && dst_ip.parse::<std::net::Ipv4Addr>().is_ok()
+        if src_ip.parse::<std::net::Ipv4Addr>().is_err()
+            || dst_ip.parse::<std::net::Ipv4Addr>().is_err()
         {
-            pairs.insert((src_ip.to_string(), dst_ip.to_string()));
-            if acl.bidirectional {
-                pairs.insert((dst_ip.to_string(), src_ip.to_string()));
+            continue;
+        }
+
+        let mut directions = vec![(src_ip.to_string(), dst_ip.to_string())];
+        if acl.bidirectional {
+            directions.push((dst_ip.to_string(), src_ip.to_string()));
+        }
+
+        for (s, d) in directions {
+            match (acl.proto.as_str(), acl.dst_port) {
+                ("any", _) => {
+                    any_pairs.insert((s, d));
+                }
+                ("icmp", _) => {
+                    icmp_pairs.insert((s, d));
+                }
+                ("tcp", None) => {
+                    tcp_all_ports_pairs.insert((s, d));
+                }
+                ("udp", None) => {
+                    udp_all_ports_pairs.insert((s, d));
+                }
+                ("tcp", Some(port)) if (1..=65535).contains(&port) => {
+                    tcp_port_rules.insert((s, d, port as u16));
+                }
+                ("udp", Some(port)) if (1..=65535).contains(&port) => {
+                    udp_port_rules.insert((s, d, port as u16));
+                }
+                _ => {}
             }
         }
     }
-    Ok(pairs.into_iter().collect())
+
+    Ok(crate::firewall::FirewallAclPolicy {
+        any_pairs: any_pairs.into_iter().collect(),
+        icmp_pairs: icmp_pairs.into_iter().collect(),
+        tcp_all_ports_pairs: tcp_all_ports_pairs.into_iter().collect(),
+        udp_all_ports_pairs: udp_all_ports_pairs.into_iter().collect(),
+        tcp_port_rules: tcp_port_rules.into_iter().collect(),
+        udp_port_rules: udp_port_rules.into_iter().collect(),
+    })
 }

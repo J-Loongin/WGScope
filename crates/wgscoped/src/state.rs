@@ -17,4 +17,5 @@ pub struct AppState {
     pub wg_conf_path: PathBuf,
     pub flow_retention_days: u64,
     pub flow_flush_interval_secs: u64,
+    pub peer_expiry_check_secs: u64,
 }

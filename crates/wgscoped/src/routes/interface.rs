@@ -5,7 +5,7 @@ use crate::{
     auth::AuthUser,
     config_render, crypto, db,
     error::AppError,
-    firewall, ipam,
+    firewall, ipam, peer_traffic,
     state::AppState,
     wg::{InterfaceLinkState, WgInterfaceSpec, WgPeerSpec},
 };
@@ -212,6 +212,25 @@ pub async fn rebuild_interface(
     let dns = req.dns.trim().to_string();
 
     let current = db::get_interface(&state.db).await?;
+    if current.configured {
+        if let Err(err) = peer_traffic::sync_peer_traffic_counters(
+            &state.db,
+            state.wg.as_ref(),
+            &current.name,
+        )
+        .await
+        {
+            tracing::warn!(
+                error = %err,
+                interface = %current.name,
+                "Failed to snapshot peer traffic counters prior to interface rebuild"
+            );
+        }
+        sqlx::query("UPDATE peers SET last_kernel_rx_bytes = 0, last_kernel_tx_bytes = 0")
+            .execute(&state.db)
+            .await?;
+    }
+
     let need_new_key =
         !current.configured || current.private_key.is_empty() || req.regenerate_server_key;
 

@@ -4,11 +4,50 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::error::AppError;
-use crate::firewall::FirewallDriver;
+use crate::firewall::{FirewallAclPolicy, FirewallDriver};
 
 #[derive(Debug, Default)]
 pub struct NftablesFirewall {
     ifname: String,
+}
+
+fn render_pair_set(name: &str, pairs: &[(String, String)], always_include: bool) -> String {
+    if pairs.is_empty() && !always_include {
+        return String::new();
+    }
+    let elements_line = if pairs.is_empty() {
+        String::new()
+    } else {
+        let joined = pairs
+            .iter()
+            .map(|(src, dst)| format!("{src} . {dst}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("\t\telements = {{ {joined} }}\n")
+    };
+    format!(
+        "\tset {name} {{\n\
+         \t\ttype ipv4_addr . ipv4_addr\n\
+         {elements_line}\
+         \t}}\n"
+    )
+}
+
+fn render_port_set(name: &str, rules: &[(String, String, u16)]) -> String {
+    if rules.is_empty() {
+        return String::new();
+    }
+    let joined = rules
+        .iter()
+        .map(|(src, dst, port)| format!("{src} . {dst} . {port}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "\tset {name} {{\n\
+         \t\ttype ipv4_addr . ipv4_addr . inet_service\n\
+         \t\telements = {{ {joined} }}\n\
+         \t}}\n"
+    )
 }
 
 impl NftablesFirewall {
@@ -18,31 +57,67 @@ impl NftablesFirewall {
         }
     }
 
-    pub fn build_policy_script(ifname: &str, allowed_pairs: &[(String, String)]) -> String {
-        let elements_line = if allowed_pairs.is_empty() {
-            String::new()
-        } else {
-            let pairs = allowed_pairs
-                .iter()
-                .map(|(src, dst)| format!("{src} . {dst}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("\t\telements = {{ {pairs} }}\n")
-        };
+    pub fn build_policy_script(ifname: &str, policy: &FirewallAclPolicy) -> String {
+        let mut sets = String::new();
+        sets.push_str(&render_pair_set("allowed_peer_pairs", &policy.any_pairs, true));
+        sets.push_str(&render_pair_set("allowed_icmp_pairs", &policy.icmp_pairs, false));
+        sets.push_str(&render_pair_set(
+            "allowed_tcp_all",
+            &policy.tcp_all_ports_pairs,
+            false,
+        ));
+        sets.push_str(&render_pair_set(
+            "allowed_udp_all",
+            &policy.udp_all_ports_pairs,
+            false,
+        ));
+        sets.push_str(&render_port_set("allowed_tcp_ports", &policy.tcp_port_rules));
+        sets.push_str(&render_port_set("allowed_udp_ports", &policy.udp_port_rules));
+
+        let mut rules = String::new();
+        rules.push_str(&format!(
+            "\t\tiifname \"{ifname}\" oifname \"{ifname}\" ct state established,related accept\n"
+        ));
+        rules.push_str(&format!(
+            "\t\tiifname \"{ifname}\" oifname \"{ifname}\" ip saddr . ip daddr @allowed_peer_pairs accept\n"
+        ));
+        if !policy.icmp_pairs.is_empty() {
+            rules.push_str(&format!(
+                "\t\tiifname \"{ifname}\" oifname \"{ifname}\" ip protocol icmp ip saddr . ip daddr @allowed_icmp_pairs accept\n"
+            ));
+        }
+        if !policy.tcp_all_ports_pairs.is_empty() {
+            rules.push_str(&format!(
+                "\t\tiifname \"{ifname}\" oifname \"{ifname}\" ip protocol tcp ip saddr . ip daddr @allowed_tcp_all accept\n"
+            ));
+        }
+        if !policy.udp_all_ports_pairs.is_empty() {
+            rules.push_str(&format!(
+                "\t\tiifname \"{ifname}\" oifname \"{ifname}\" ip protocol udp ip saddr . ip daddr @allowed_udp_all accept\n"
+            ));
+        }
+        if !policy.tcp_port_rules.is_empty() {
+            rules.push_str(&format!(
+                "\t\tiifname \"{ifname}\" oifname \"{ifname}\" ip protocol tcp ip saddr . ip daddr . tcp dport @allowed_tcp_ports accept\n"
+            ));
+        }
+        if !policy.udp_port_rules.is_empty() {
+            rules.push_str(&format!(
+                "\t\tiifname \"{ifname}\" oifname \"{ifname}\" ip protocol udp ip saddr . ip daddr . udp dport @allowed_udp_ports accept\n"
+            ));
+        }
+        rules.push_str(&format!(
+            "\t\tiifname \"{ifname}\" oifname \"{ifname}\" drop\n"
+        ));
 
         format!(
             "table inet wgscope\n\
              delete table inet wgscope\n\
              table inet wgscope {{\n\
-             \tset allowed_peer_pairs {{\n\
-             \t\ttype ipv4_addr . ipv4_addr\n\
-             {elements_line}\
-             \t}}\n\
+             {sets}\
              \tchain forward {{\n\
              \t\ttype filter hook forward priority -10; policy accept;\n\
-             \t\tiifname \"{ifname}\" oifname \"{ifname}\" ct state established,related accept\n\
-             \t\tiifname \"{ifname}\" oifname \"{ifname}\" ip saddr . ip daddr @allowed_peer_pairs accept\n\
-             \t\tiifname \"{ifname}\" oifname \"{ifname}\" drop\n\
+             {rules}\
              \t}}\n\
              }}\n"
         )
@@ -86,10 +161,10 @@ impl FirewallDriver for NftablesFirewall {
     async fn sync_policy(
         &self,
         isolate_clients: bool,
-        allowed_pairs: &[(String, String)],
+        policy: &FirewallAclPolicy,
     ) -> Result<(), AppError> {
         if isolate_clients {
-            let script = Self::build_policy_script(&self.ifname, allowed_pairs);
+            let script = Self::build_policy_script(&self.ifname, policy);
             self.run_nft_script(&script).await
         } else {
             // Delete table if it exists; ignore error if table doesn't exist
@@ -143,23 +218,66 @@ mod tests {
 
     #[test]
     fn renders_policy_script_without_elements_when_empty() {
-        let script = NftablesFirewall::build_policy_script("wg0", &[]);
+        let script = NftablesFirewall::build_policy_script("wg0", &FirewallAclPolicy::default());
         assert!(script.contains("table inet wgscope"));
         assert!(script.contains("delete table inet wgscope"));
+        assert!(script.contains("set allowed_peer_pairs"));
         assert!(script.contains("type ipv4_addr . ipv4_addr"));
         assert!(!script.contains("elements ="));
+        assert!(!script.contains("allowed_icmp_pairs"));
+        assert!(!script.contains("allowed_tcp_all"));
+        assert!(!script.contains("allowed_udp_all"));
+        assert!(!script.contains("allowed_tcp_ports"));
+        assert!(!script.contains("allowed_udp_ports"));
         assert!(script.contains("iifname \"wg0\" oifname \"wg0\" ct state established,related accept"));
         assert!(script.contains("iifname \"wg0\" oifname \"wg0\" ip saddr . ip daddr @allowed_peer_pairs accept"));
         assert!(script.contains("iifname \"wg0\" oifname \"wg0\" drop"));
     }
 
     #[test]
-    fn renders_policy_script_with_pairs() {
-        let pairs = vec![
-            ("10.88.0.2".to_string(), "10.88.0.3".to_string()),
-            ("10.88.0.3".to_string(), "10.88.0.2".to_string()),
-        ];
-        let script = NftablesFirewall::build_policy_script("wg0", &pairs);
+    fn renders_policy_script_with_any_pairs() {
+        let policy = FirewallAclPolicy {
+            any_pairs: vec![
+                ("10.88.0.2".to_string(), "10.88.0.3".to_string()),
+                ("10.88.0.3".to_string(), "10.88.0.2".to_string()),
+            ],
+            ..Default::default()
+        };
+        let script = NftablesFirewall::build_policy_script("wg0", &policy);
         assert!(script.contains("elements = { 10.88.0.2 . 10.88.0.3, 10.88.0.3 . 10.88.0.2 }"));
+        assert!(!script.contains("allowed_tcp_ports"));
+    }
+
+    #[test]
+    fn renders_policy_script_with_icmp_tcp_and_udp_l4_rules() {
+        let policy = FirewallAclPolicy {
+            any_pairs: vec![],
+            icmp_pairs: vec![("10.88.0.2".to_string(), "10.88.0.3".to_string())],
+            tcp_all_ports_pairs: vec![("10.88.0.4".to_string(), "10.88.0.5".to_string())],
+            udp_all_ports_pairs: vec![("10.88.0.5".to_string(), "10.88.0.4".to_string())],
+            tcp_port_rules: vec![("10.88.0.2".to_string(), "10.88.0.3".to_string(), 22)],
+            udp_port_rules: vec![("10.88.0.2".to_string(), "10.88.0.4".to_string(), 53)],
+        };
+        let script = NftablesFirewall::build_policy_script("wg0", &policy);
+        assert!(script.contains("set allowed_icmp_pairs"));
+        assert!(script.contains("elements = { 10.88.0.2 . 10.88.0.3 }"));
+        assert!(script.contains("ip protocol icmp ip saddr . ip daddr @allowed_icmp_pairs accept"));
+
+        assert!(script.contains("set allowed_tcp_all"));
+        assert!(script.contains("elements = { 10.88.0.4 . 10.88.0.5 }"));
+        assert!(script.contains("ip protocol tcp ip saddr . ip daddr @allowed_tcp_all accept"));
+
+        assert!(script.contains("set allowed_udp_all"));
+        assert!(script.contains("elements = { 10.88.0.5 . 10.88.0.4 }"));
+        assert!(script.contains("ip protocol udp ip saddr . ip daddr @allowed_udp_all accept"));
+
+        assert!(script.contains("set allowed_tcp_ports"));
+        assert!(script.contains("type ipv4_addr . ipv4_addr . inet_service"));
+        assert!(script.contains("elements = { 10.88.0.2 . 10.88.0.3 . 22 }"));
+        assert!(script.contains("ip protocol tcp ip saddr . ip daddr . tcp dport @allowed_tcp_ports accept"));
+
+        assert!(script.contains("set allowed_udp_ports"));
+        assert!(script.contains("elements = { 10.88.0.2 . 10.88.0.4 . 53 }"));
+        assert!(script.contains("ip protocol udp ip saddr . ip daddr . udp dport @allowed_udp_ports accept"));
     }
 }

@@ -1,5 +1,6 @@
 import {
   CheckCircle2,
+  Clock,
   Cpu,
   KeyRound,
   PauseCircle,
@@ -8,7 +9,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import type { DriverMode, InterfaceState, PeerWithRuntime } from "../api/types.ts";
-import { derivePeerStatus } from "../utils/format.ts";
+import { derivePeerStatus, formatDateTime, formatExpiryCountdown } from "../utils/format.ts";
 
 export function InterfaceStateBadge({ state }: { state: InterfaceState }) {
   if (state === "up") {
@@ -57,6 +58,36 @@ export function PeerStatusBadge({ peer }: { peer: PeerWithRuntime }) {
     <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs font-medium text-slate-300">
       <WifiOff className="h-3 w-3 text-slate-400" />
       Offline
+    </span>
+  );
+}
+
+export function PeerExpiryBadge({ peer }: { peer: PeerWithRuntime }) {
+  const label = formatExpiryCountdown(peer.expires_at, peer.expired);
+  if (!label) {
+    return null;
+  }
+
+  const isExpired =
+    peer.expired || (peer.expires_at !== null && Date.parse(peer.expires_at) <= Date.now());
+  const isExpiringSoon =
+    !isExpired &&
+    peer.expires_at !== null &&
+    Date.parse(peer.expires_at) - Date.now() < 24 * 60 * 60 * 1000;
+
+  return (
+    <span
+      title={peer.expires_at ? `Expires: ${formatDateTime(peer.expires_at)}` : undefined}
+      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+        isExpired
+          ? "border-rose-500/35 bg-rose-500/15 text-rose-300"
+          : isExpiringSoon
+            ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
+            : "border-zinc-700 bg-zinc-800/80 text-zinc-300"
+      }`}
+    >
+      <Clock className="h-3 w-3" />
+      {label}
     </span>
   );
 }

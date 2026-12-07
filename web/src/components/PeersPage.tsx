@@ -13,10 +13,16 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, api } from "../api/client.ts";
-import type { PeerProvisionResponse, PeerStatusFilter, PeerWithRuntime } from "../api/types.ts";
+import type {
+  PeerProvisionResponse,
+  PeerStatusFilter,
+  PeerWithRuntime,
+  UpdatePeerRequest,
+} from "../api/types.ts";
 import { formatBytes, formatRelativeTime, truncateKey } from "../utils/format.ts";
 import { ProvisioningModal } from "./ProvisioningModal.tsx";
-import { PeerStatusBadge, PskBadge } from "./StatusBadges.tsx";
+import { SelectDropdown, type SelectOption } from "./SelectDropdown.tsx";
+import { PeerExpiryBadge, PeerStatusBadge, PskBadge } from "./StatusBadges.tsx";
 
 interface PeersPageProps {
   interfaceConfigured: boolean;
@@ -24,11 +30,68 @@ interface PeersPageProps {
   onViewFlows: (peer: PeerWithRuntime) => void;
 }
 
+type ExpiryPreset = "never" | "24h" | "7d" | "30d" | "custom";
+
+const EXPIRY_OPTIONS: SelectOption[] = [
+  { value: "never", label: "Never", sublabel: "No expiration" },
+  { value: "24h", label: "24 hours", sublabel: "1 day TTL" },
+  { value: "7d", label: "7 days", sublabel: "1 week TTL" },
+  { value: "30d", label: "30 days", sublabel: "1 month TTL" },
+  { value: "custom", label: "Custom datetime", sublabel: "Pick local date & time" },
+];
+
+function toLocalDatetimeInputValue(isoString: string | null): string {
+  if (!isoString) return "";
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function resolveExpiryValue(
+  preset: ExpiryPreset,
+  customValue: string,
+): { valid: boolean; expiresAt: string | null; error?: string } {
+  if (preset === "never") {
+    return { valid: true, expiresAt: null };
+  }
+  const now = Date.now();
+  if (preset === "24h") {
+    return { valid: true, expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString() };
+  }
+  if (preset === "7d") {
+    return { valid: true, expiresAt: new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString() };
+  }
+  if (preset === "30d") {
+    return { valid: true, expiresAt: new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString() };
+  }
+  if (!customValue.trim()) {
+    return {
+      valid: false,
+      expiresAt: null,
+      error: "Please choose a custom expiration date & time.",
+    };
+  }
+  const parsed = Date.parse(customValue);
+  if (Number.isNaN(parsed)) {
+    return { valid: false, expiresAt: null, error: "Invalid custom expiration date & time." };
+  }
+  if (parsed <= now) {
+    return {
+      valid: false,
+      expiresAt: null,
+      error: "Expiration timestamp must be in the future.",
+    };
+  }
+  return { valid: true, expiresAt: new Date(parsed).toISOString() };
+}
+
 const STATUS_TABS: { value: PeerStatusFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "online", label: "Online" },
   { value: "offline", label: "Offline" },
   { value: "disabled", label: "Disabled" },
+  { value: "expired", label: "Expired" },
 ];
 
 export function PeersPage({
@@ -240,6 +303,7 @@ export function PeersPage({
                       {peer.tunnel_ip}
                     </span>
                     <PeerStatusBadge peer={peer} />
+                    <PeerExpiryBadge peer={peer} />
                     <PskBadge active={peer.has_preshared_key} />
                   </div>
 
@@ -336,18 +400,24 @@ export function PeersPage({
                 </div>
                 <div>
                   <span className="block text-[10px] uppercase tracking-wider text-zinc-500">
-                    Received (RX)
+                    Lifetime RX
                   </span>
-                  <span className="font-mono text-emerald-400">
-                    {formatBytes(peer.runtime.rx_bytes)}
+                  <span className="font-mono font-semibold text-emerald-400">
+                    ↓ {formatBytes(peer.lifetime_rx_bytes)}
+                  </span>
+                  <span className="block font-mono text-[10px] text-zinc-500">
+                    Session: {formatBytes(peer.runtime.rx_bytes)}
                   </span>
                 </div>
                 <div>
                   <span className="block text-[10px] uppercase tracking-wider text-zinc-500">
-                    Transmitted (TX)
+                    Lifetime TX
                   </span>
-                  <span className="font-mono text-cyan-400">
-                    {formatBytes(peer.runtime.tx_bytes)}
+                  <span className="font-mono font-semibold text-cyan-400">
+                    ↑ {formatBytes(peer.lifetime_tx_bytes)}
+                  </span>
+                  <span className="block font-mono text-[10px] text-zinc-500">
+                    Session: {formatBytes(peer.runtime.tx_bytes)}
                   </span>
                 </div>
               </div>
@@ -431,6 +501,8 @@ function CreatePeerModal({
   const [clientAllowedIps, setClientAllowedIps] = useState("");
   const [keepalive, setKeepalive] = useState("25");
   const [enablePsk, setEnablePsk] = useState(true);
+  const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>("never");
+  const [customExpiry, setCustomExpiry] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -448,6 +520,12 @@ function CreatePeerModal({
       return;
     }
 
+    const expiryResult = resolveExpiryValue(expiryPreset, customExpiry);
+    if (!expiryResult.valid) {
+      setError(expiryResult.error ?? "Invalid expiration value.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const payload = {
@@ -457,6 +535,7 @@ function CreatePeerModal({
         ...(clientAllowedIps.trim() ? { client_allowed_ips: clientAllowedIps.trim() } : {}),
         persistent_keepalive: parsedKeepalive,
         enable_preshared_key: enablePsk,
+        expires_at: expiryResult.expiresAt,
       };
       const res = await api.createPeer(payload);
       onCreated(res);
@@ -473,7 +552,7 @@ function CreatePeerModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
+      <div className="w-full max-w-lg overflow-visible rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <h3 className="text-base font-semibold text-zinc-100">Create WireGuard Peer</h3>
           <button
@@ -582,6 +661,41 @@ function CreatePeerModal({
             />
           </div>
 
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="create-expiry"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                Expiration
+              </label>
+              <SelectDropdown
+                id="create-expiry"
+                value={expiryPreset}
+                onChange={(val) => setExpiryPreset(val as ExpiryPreset)}
+                options={EXPIRY_OPTIONS}
+              />
+            </div>
+
+            {expiryPreset === "custom" && (
+              <div>
+                <label
+                  htmlFor="create-custom-expiry"
+                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                >
+                  Expires At (Local)
+                </label>
+                <input
+                  id="create-custom-expiry"
+                  type="datetime-local"
+                  value={customExpiry}
+                  onChange={(e) => setCustomExpiry(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                />
+              </div>
+            )}
+          </div>
+
           <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-4 py-3">
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
@@ -640,10 +754,15 @@ function EditPeerModal({
   onClose: () => void;
   onUpdated: (updated: PeerWithRuntime) => void;
 }) {
+  const initialCustomExpiry = toLocalDatetimeInputValue(peer.expires_at);
   const [alias, setAlias] = useState(peer.alias);
   const [remark, setRemark] = useState(peer.remark);
   const [clientAllowedIps, setClientAllowedIps] = useState(peer.client_allowed_ips);
   const [keepalive, setKeepalive] = useState(String(peer.persistent_keepalive));
+  const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>(
+    peer.expires_at ? "custom" : "never",
+  );
+  const [customExpiry, setCustomExpiry] = useState(initialCustomExpiry);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -664,14 +783,28 @@ function EditPeerModal({
       return;
     }
 
+    const payload: UpdatePeerRequest = {
+      alias: alias.trim(),
+      remark: remark.trim(),
+      client_allowed_ips: clientAllowedIps.trim(),
+      persistent_keepalive: parsedKeepalive,
+    };
+
+    const expiryUnchangedCustom =
+      peer.expires_at !== null && expiryPreset === "custom" && customExpiry === initialCustomExpiry;
+
+    if (!expiryUnchangedCustom) {
+      const expiryResult = resolveExpiryValue(expiryPreset, customExpiry);
+      if (!expiryResult.valid) {
+        setError(expiryResult.error ?? "Invalid expiration value.");
+        return;
+      }
+      payload.expires_at = expiryResult.expiresAt;
+    }
+
     setSubmitting(true);
     try {
-      const updated = await api.updatePeer(peer.id, {
-        alias: alias.trim(),
-        remark: remark.trim(),
-        client_allowed_ips: clientAllowedIps.trim(),
-        persistent_keepalive: parsedKeepalive,
-      });
+      const updated = await api.updatePeer(peer.id, payload);
       onUpdated(updated);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -686,7 +819,7 @@ function EditPeerModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
+      <div className="w-full max-w-lg overflow-visible rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <div>
             <h3 className="text-base font-semibold text-zinc-100">Edit Peer</h3>
@@ -776,6 +909,41 @@ function EditPeerModal({
                 className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
               />
             </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="edit-expiry"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              >
+                Expiration
+              </label>
+              <SelectDropdown
+                id="edit-expiry"
+                value={expiryPreset}
+                onChange={(val) => setExpiryPreset(val as ExpiryPreset)}
+                options={EXPIRY_OPTIONS}
+              />
+            </div>
+
+            {expiryPreset === "custom" && (
+              <div>
+                <label
+                  htmlFor="edit-custom-expiry"
+                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                >
+                  Expires At (Local)
+                </label>
+                <input
+                  id="edit-custom-expiry"
+                  type="datetime-local"
+                  value={customExpiry}
+                  onChange={(e) => setCustomExpiry(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                />
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2.5 border-t border-zinc-800 pt-4">

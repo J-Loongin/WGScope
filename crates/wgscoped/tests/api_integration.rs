@@ -41,6 +41,7 @@ async fn setup_test_app() -> TestHarness {
         wg_conf_path: PathBuf::from("/tmp/wgscope-test-wg0.conf"),
         flow_retention_days: 30,
         flow_flush_interval_secs: 10,
+        peer_expiry_check_secs: 30,
     };
     let app = build_router(state);
     TestHarness {
@@ -144,6 +145,7 @@ async fn auth_lifecycle_and_401_guards() {
         (Method::GET, "/api/v1/flows/status"),
         (Method::GET, "/api/v1/flows"),
         (Method::GET, "/api/v1/flows/summary"),
+        (Method::GET, "/api/v1/flows/topology"),
         (Method::GET, "/api/v1/aliases"),
         (Method::GET, "/api/v1/acls"),
         (Method::GET, "/api/v1/unknown-endpoint"),
@@ -1150,4 +1152,586 @@ async fn phase2_acls_firewall_sync_and_cascade_delete() {
     assert!(actions.contains(&"acl.create"));
     assert!(actions.contains(&"acl.update"));
     assert!(actions.contains(&"acl.delete"));
+}
+
+#[tokio::test]
+async fn phase3_l4_acls_multi_port_validation_and_patch() {
+    let t = setup_test_app().await;
+    let (_, headers, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    let cookie = extract_cookie(&headers);
+
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/interface/rebuild",
+        Some(&cookie),
+        Some(json!({
+            "address_cidr": "10.88.0.1/24",
+            "listen_port": 51820,
+            "endpoint": "47.122.104.92",
+            "nft_isolate_clients": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (_, _, p1) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({ "alias": "alice" })),
+    )
+    .await;
+    let alice_id = p1["peer"]["id"].as_str().unwrap().to_string();
+
+    let (_, _, p2) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({ "alias": "bob" })),
+    )
+    .await;
+    let bob_id = p2["peer"]["id"].as_str().unwrap().to_string();
+
+    // Validation: invalid proto
+    let (st, _, err) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_peer_id": alice_id,
+            "dst_peer_id": bob_id,
+            "proto": "sctp"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(err["error"]["code"], "VALIDATION_ERROR");
+
+    // Validation: dst_port with icmp
+    let (st, _, err) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_peer_id": alice_id,
+            "dst_peer_id": bob_id,
+            "proto": "icmp",
+            "dst_port": 22
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(err["error"]["code"], "VALIDATION_ERROR");
+
+    // Validation: out-of-range dst_port
+    let (st, _, err) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_peer_id": alice_id,
+            "dst_peer_id": bob_id,
+            "proto": "tcp",
+            "dst_port": 70000
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(err["error"]["code"], "VALIDATION_ERROR");
+
+    // Multi-port rules for the same (alice, bob) pair: TCP:22, TCP:443, UDP:53, ICMP
+    let (st, _, ssh_acl) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_peer_id": alice_id,
+            "dst_peer_id": bob_id,
+            "proto": "TCP",
+            "dst_port": 22,
+            "bidirectional": false,
+            "remark": "SSH"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(ssh_acl["proto"], "tcp");
+    assert_eq!(ssh_acl["dst_port"], 22);
+    let ssh_id = ssh_acl["id"].as_str().unwrap().to_string();
+
+    let (st, _, https_acl) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_peer_id": alice_id,
+            "dst_peer_id": bob_id,
+            "proto": "tcp",
+            "dst_port": 443,
+            "bidirectional": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(https_acl["dst_port"], 443);
+
+    let (st, _, dns_acl) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_peer_id": alice_id,
+            "dst_peer_id": bob_id,
+            "proto": "udp",
+            "dst_port": 53,
+            "bidirectional": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(dns_acl["proto"], "udp");
+    assert_eq!(dns_acl["dst_port"], 53);
+
+    let (st, _, icmp_acl) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_peer_id": alice_id,
+            "dst_peer_id": bob_id,
+            "proto": "icmp",
+            "bidirectional": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(icmp_acl["proto"], "icmp");
+    assert!(icmp_acl["dst_port"].is_null());
+
+    // Duplicate (alice, bob, tcp, 22) -> 409 CONFLICT
+    let (st, _, err) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_peer_id": alice_id,
+            "dst_peer_id": bob_id,
+            "proto": "tcp",
+            "dst_port": 22
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(err["error"]["code"], "CONFLICT");
+
+    let fw_policy = t.fw.policy();
+    assert!(fw_policy.tcp_port_rules.contains(&("10.88.0.2".into(), "10.88.0.3".into(), 22)));
+    assert!(fw_policy.tcp_port_rules.contains(&("10.88.0.2".into(), "10.88.0.3".into(), 443)));
+    assert!(fw_policy.udp_port_rules.contains(&("10.88.0.2".into(), "10.88.0.3".into(), 53)));
+    assert!(fw_policy.udp_port_rules.contains(&("10.88.0.3".into(), "10.88.0.2".into(), 53)));
+    assert!(fw_policy.icmp_pairs.contains(&("10.88.0.2".into(), "10.88.0.3".into())));
+    assert!(fw_policy.icmp_pairs.contains(&("10.88.0.3".into(), "10.88.0.2".into())));
+
+    // PATCH ssh_acl to collide with https_acl (tcp:443) -> 409 CONFLICT
+    let (st, _, err) = send(
+        &t.app,
+        Method::PATCH,
+        &format!("/api/v1/acls/{ssh_id}"),
+        Some(&cookie),
+        Some(json!({ "dst_port": 443 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(err["error"]["code"], "CONFLICT");
+
+    // PATCH ssh_acl to clear dst_port (tcp all ports)
+    let (st, _, patched) = send(
+        &t.app,
+        Method::PATCH,
+        &format!("/api/v1/acls/{ssh_id}"),
+        Some(&cookie),
+        Some(json!({ "dst_port": null })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(patched["proto"], "tcp");
+    assert!(patched["dst_port"].is_null());
+
+    let fw_policy = t.fw.policy();
+    assert!(!fw_policy.tcp_port_rules.contains(&("10.88.0.2".into(), "10.88.0.3".into(), 22)));
+    assert!(fw_policy.tcp_all_ports_pairs.contains(&("10.88.0.2".into(), "10.88.0.3".into())));
+}
+
+#[tokio::test]
+async fn phase3_peer_expiry_and_persistent_lifetime_traffic() {
+    let t = setup_test_app().await;
+    let (_, headers, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    let cookie = extract_cookie(&headers);
+
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/interface/rebuild",
+        Some(&cookie),
+        Some(json!({
+            "address_cidr": "10.88.0.1/24",
+            "listen_port": 51820,
+            "endpoint": "47.122.104.92",
+            "nft_isolate_clients": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Reject past expires_at on POST
+    let past = db::format_utc(db::now_utc() - chrono::Duration::minutes(10));
+    let (st, _, err) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({ "alias": "bad-exp", "expires_at": past })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(err["error"]["code"], "VALIDATION_ERROR");
+
+    // Create peer with future expires_at
+    let future = db::format_utc(db::now_utc() + chrono::Duration::hours(2));
+    let (st, _, created) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({ "alias": "temp-alice", "expires_at": future })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let alice_id = created["peer"]["id"].as_str().unwrap().to_string();
+    let alice_pub = created["peer"]["public_key"].as_str().unwrap().to_string();
+    assert_eq!(created["peer"]["expired"], false);
+    assert_eq!(created["peer"]["expires_at"], future);
+    assert_eq!(created["peer"]["lifetime_rx_bytes"], 0);
+    assert_eq!(created["peer"]["lifetime_tx_bytes"], 0);
+
+    // Simulate live kernel traffic before rebuild
+    t.wg.set_mock_peer_stats(
+        &alice_pub,
+        PeerRuntimeStats {
+            endpoint: Some("198.51.100.10:51820".into()),
+            last_handshake_epoch_secs: Some(db::now_utc().timestamp() - 10),
+            rx_bytes: 5000,
+            tx_bytes: 7000,
+        },
+    );
+
+    // GET /peers & /overview reflect unsynced live traffic in lifetime_rx_bytes/tx_bytes
+    let (st, _, peers_list) = send(&t.app, Method::GET, "/api/v1/peers", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(peers_list["items"][0]["lifetime_rx_bytes"], 5000);
+    assert_eq!(peers_list["items"][0]["lifetime_tx_bytes"], 7000);
+
+    let (st, _, ov) = send(&t.app, Method::GET, "/api/v1/overview", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ov["stats"]["lifetime_rx_bytes"], 5000);
+    assert_eq!(ov["stats"]["lifetime_tx_bytes"], 7000);
+
+    // Rebuild wg0 -> snapshots 5000/7000, clears kernel stats, resets last_kernel_*
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/interface/rebuild",
+        Some(&cookie),
+        Some(json!({
+            "address_cidr": "10.88.0.1/24",
+            "listen_port": 51820,
+            "endpoint": "47.122.104.92",
+            "nft_isolate_clients": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // After rebuild, kernel stats are 0, but lifetime_rx/tx persist at 5000/7000
+    let (st, _, peers_after_rebuild) =
+        send(&t.app, Method::GET, "/api/v1/peers", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(peers_after_rebuild["items"][0]["runtime"]["rx_bytes"], 0);
+    assert_eq!(peers_after_rebuild["items"][0]["lifetime_rx_bytes"], 5000);
+    assert_eq!(peers_after_rebuild["items"][0]["lifetime_tx_bytes"], 7000);
+
+    // New traffic after rebuild accumulates on top of persisted totals
+    t.wg.set_mock_peer_stats(
+        &alice_pub,
+        PeerRuntimeStats {
+            rx_bytes: 1200,
+            tx_bytes: 800,
+            ..Default::default()
+        },
+    );
+    let (st, _, ov2) = send(&t.app, Method::GET, "/api/v1/overview", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ov2["stats"]["total_rx_bytes"], 1200);
+    assert_eq!(ov2["stats"]["lifetime_rx_bytes"], 6200);
+    assert_eq!(ov2["stats"]["lifetime_tx_bytes"], 7800);
+
+    // Rotate keys -> snapshots 1200/800 before swap -> lifetime stays 6200/7800
+    let (st, _, rot) = send(
+        &t.app,
+        Method::POST,
+        &format!("/api/v1/peers/{alice_id}/rotate-keys"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(rot["peer"]["lifetime_rx_bytes"], 6200);
+    assert_eq!(rot["peer"]["lifetime_tx_bytes"], 7800);
+
+    // Force peer into expired state in DB and run sweep_expired_peers
+    sqlx::query("UPDATE peers SET expires_at = ? WHERE id = ?")
+        .bind(&past)
+        .bind(&alice_id)
+        .execute(&t.pool)
+        .await
+        .unwrap();
+
+    let state_for_sweep = AppState {
+        db: t.pool.clone(),
+        wg: t.wg.clone(),
+        firewall: t.fw.clone(),
+        flows: t.flows.clone(),
+        driver_mode: "mock",
+        secure_cookie: false,
+        wg_conf_path: PathBuf::from("/tmp/wgscope-test-wg0.conf"),
+        flow_retention_days: 30,
+        flow_flush_interval_secs: 10,
+        peer_expiry_check_secs: 30,
+    };
+    let swept = wgscoped::peer_expiry::sweep_expired_peers(&state_for_sweep)
+        .await
+        .unwrap();
+    assert_eq!(swept, 1);
+
+    // Filter GET /peers?status=expired
+    let (st, _, expired_list) = send(
+        &t.app,
+        Method::GET,
+        "/api/v1/peers?status=expired",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(expired_list["items"].as_array().unwrap().len(), 1);
+    assert_eq!(expired_list["items"][0]["expired"], true);
+    assert_eq!(expired_list["items"][0]["enabled"], false);
+
+    // Re-enabling expired peer without clearing/extending expires_at -> 400 VALIDATION_ERROR
+    let (st, _, err) = send(
+        &t.app,
+        Method::PATCH,
+        &format!("/api/v1/peers/{alice_id}"),
+        Some(&cookie),
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(err["error"]["code"], "VALIDATION_ERROR");
+
+    // Re-enabling while clearing expires_at: null succeeds
+    let (st, _, reenabled) = send(
+        &t.app,
+        Method::PATCH,
+        &format!("/api/v1/peers/{alice_id}"),
+        Some(&cookie),
+        Some(json!({ "enabled": true, "expires_at": null })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(reenabled["enabled"], true);
+    assert_eq!(reenabled["expired"], false);
+    assert!(reenabled["expires_at"].is_null());
+}
+
+#[tokio::test]
+async fn phase3_flows_topology_endpoint() {
+    let t = setup_test_app().await;
+    let (_, headers, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    let cookie = extract_cookie(&headers);
+
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/interface/rebuild",
+        Some(&cookie),
+        Some(json!({
+            "address_cidr": "10.88.0.1/24",
+            "listen_port": 51820,
+            "endpoint": "47.122.104.92",
+            "nft_isolate_clients": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (_, _, p1) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({ "alias": "alice" })),
+    )
+    .await;
+    let alice_id = p1["peer"]["id"].as_str().unwrap().to_string();
+    let alice_pub = p1["peer"]["public_key"].as_str().unwrap().to_string();
+
+    let now = db::now_utc();
+    t.wg.set_mock_peer_stats(
+        &alice_pub,
+        PeerRuntimeStats {
+            last_handshake_epoch_secs: Some(now.timestamp() - 15),
+            ..Default::default()
+        },
+    );
+
+    let now_ns = now.timestamp_nanos_opt().unwrap() as u64;
+    let alice_ip = u32::from(std::net::Ipv4Addr::new(10, 88, 0, 2));
+    let gw_ip = u32::from(std::net::Ipv4Addr::new(10, 88, 0, 1));
+    let ext_ip = u32::from(std::net::Ipv4Addr::new(1, 1, 1, 1));
+
+    // Flow 1: alice -> gw:22 (TCP, total 12000)
+    t.flows.push_delta(RawFlowDelta {
+        src_ip: alice_ip,
+        dst_ip: gw_ip,
+        src_port: 54000,
+        dst_port: 22,
+        proto: 6,
+        direction: 0,
+        delta_bytes: 4000,
+        delta_packets: 10,
+        first_seen_ns: now_ns - 5_000_000_000,
+        last_seen_ns: now_ns - 1_000_000_000,
+    });
+    t.flows.push_delta(RawFlowDelta {
+        src_ip: gw_ip,
+        dst_ip: alice_ip,
+        src_port: 22,
+        dst_port: 54000,
+        proto: 6,
+        direction: 1,
+        delta_bytes: 8000,
+        delta_packets: 12,
+        first_seen_ns: now_ns - 4_000_000_000,
+        last_seen_ns: now_ns,
+    });
+    // Flow 2: alice -> gw ICMP (total 500)
+    t.flows.push_delta(RawFlowDelta {
+        src_ip: alice_ip,
+        dst_ip: gw_ip,
+        src_port: 0,
+        dst_port: 0,
+        proto: 1,
+        direction: 0,
+        delta_bytes: 500,
+        delta_packets: 5,
+        first_seen_ns: now_ns - 3_000_000_000,
+        last_seen_ns: now_ns - 2_000_000_000,
+    });
+    // Flow 3: alice -> 1.1.1.1:53 (UDP, total 256)
+    t.flows.push_delta(RawFlowDelta {
+        src_ip: alice_ip,
+        dst_ip: ext_ip,
+        src_port: 51111,
+        dst_port: 53,
+        proto: 17,
+        direction: 0,
+        delta_bytes: 256,
+        delta_packets: 2,
+        first_seen_ns: now_ns - 2_000_000_000,
+        last_seen_ns: now_ns - 1_000_000_000,
+    });
+
+    let deltas = t.flows.drain_deltas().unwrap();
+    flush_deltas_to_db(&t.pool, deltas, now).await.unwrap();
+
+    let (st, _, topo) = send(
+        &t.app,
+        Method::GET,
+        "/api/v1/flows/topology?range=1h",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(topo["range"], "1h");
+
+    let nodes = topo["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 3);
+
+    let hub = nodes.iter().find(|n| n["ip"] == "10.88.0.1").unwrap();
+    assert_eq!(hub["role"], "hub");
+    assert_eq!(hub["online"], true);
+    assert_eq!(hub["bytes_sent"], 8000);
+    assert_eq!(hub["bytes_recv"], 4500);
+    assert_eq!(hub["total_bytes"], 12500);
+    assert_eq!(hub["flow_count"], 2);
+
+    let alice = nodes.iter().find(|n| n["ip"] == "10.88.0.2").unwrap();
+    assert_eq!(alice["role"], "peer");
+    assert_eq!(alice["peer_id"], alice_id);
+    assert_eq!(alice["online"], true);
+    assert_eq!(alice["bytes_sent"], 4756);
+    assert_eq!(alice["bytes_recv"], 8000);
+    assert_eq!(alice["total_bytes"], 12756);
+    assert_eq!(alice["flow_count"], 3);
+
+    let ext = nodes.iter().find(|n| n["ip"] == "1.1.1.1").unwrap();
+    assert_eq!(ext["role"], "external");
+    assert!(ext["peer_id"].is_null());
+    assert_eq!(ext["total_bytes"], 256);
+
+    let edges = topo["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 2);
+    assert_eq!(edges[0]["src_ip"], "10.88.0.2");
+    assert_eq!(edges[0]["dst_ip"], "10.88.0.1");
+    assert_eq!(edges[0]["total_bytes"], 12500);
+    assert_eq!(edges[0]["flow_count"], 2);
+    assert_eq!(edges[0]["protocols"], json!(["TCP:22", "ICMP"]));
+
+    assert_eq!(edges[1]["src_ip"], "10.88.0.2");
+    assert_eq!(edges[1]["dst_ip"], "1.1.1.1");
+    assert_eq!(edges[1]["protocols"], json!(["UDP:53"]));
 }

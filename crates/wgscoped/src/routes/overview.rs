@@ -30,6 +30,8 @@ pub struct OverviewStats {
     pub online_peers: usize,
     pub total_rx_bytes: u64,
     pub total_tx_bytes: u64,
+    pub lifetime_rx_bytes: u64,
+    pub lifetime_tx_bytes: u64,
 }
 
 #[derive(Serialize)]
@@ -63,6 +65,8 @@ pub async fn get_overview(
     let mut online_peers = 0usize;
     let mut total_rx_bytes = 0u64;
     let mut total_tx_bytes = 0u64;
+    let mut lifetime_rx_bytes = 0u64;
+    let mut lifetime_tx_bytes = 0u64;
 
     for peer in &peers {
         if peer.enabled {
@@ -74,6 +78,8 @@ pub async fn get_overview(
         }
         total_rx_bytes = total_rx_bytes.saturating_add(item.runtime.rx_bytes);
         total_tx_bytes = total_tx_bytes.saturating_add(item.runtime.tx_bytes);
+        lifetime_rx_bytes = lifetime_rx_bytes.saturating_add(item.lifetime_rx_bytes);
+        lifetime_tx_bytes = lifetime_tx_bytes.saturating_add(item.lifetime_tx_bytes);
     }
 
     let overview_iface = if iface.configured {
@@ -110,6 +116,8 @@ pub async fn get_overview(
             online_peers,
             total_rx_bytes,
             total_tx_bytes,
+            lifetime_rx_bytes,
+            lifetime_tx_bytes,
         },
         driver_mode: state.driver_mode,
     }))

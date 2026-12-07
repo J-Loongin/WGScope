@@ -40,6 +40,33 @@ export function formatRelativeTime(isoString: string | null): string {
   return `${diffDays}d ago`;
 }
 
+export function formatExpiryCountdown(expiresAt: string | null, expired: boolean): string | null {
+  if (!expiresAt) {
+    return null;
+  }
+  const timestamp = Date.parse(expiresAt);
+  if (Number.isNaN(timestamp)) {
+    return expired ? "Expired" : expiresAt;
+  }
+  const diffMs = timestamp - Date.now();
+  if (expired || diffMs <= 0) {
+    return "Expired";
+  }
+  const diffMinutes = Math.floor(diffMs / 60_000);
+  if (diffMinutes < 1) {
+    return "Expires in <1m";
+  }
+  if (diffMinutes < 60) {
+    return `Expires in ${diffMinutes}m`;
+  }
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) {
+    return `Expires in ${diffHours}h`;
+  }
+  const diffDays = Math.floor(diffHours / 24);
+  return `Expires in ${diffDays}d`;
+}
+
 export function formatDateTime(isoString: string | null): string {
   if (!isoString) {
     return "—";

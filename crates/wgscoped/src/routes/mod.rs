@@ -49,6 +49,7 @@ pub fn api_router() -> Router<AppState> {
         .route("/audit-logs", get(audit::list_audit_logs))
         .route("/flows/status", get(flows::get_flow_status))
         .route("/flows/summary", get(flows::get_flow_summary))
+        .route("/flows/topology", get(flows::get_flow_topology))
         .route("/flows", get(flows::list_flows))
         .route(
             "/aliases",

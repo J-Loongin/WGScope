@@ -45,6 +45,10 @@ pub struct ServeArgs {
     /// Interval in seconds between eBPF/mock flow flushes to SQLite (minimum 1)
     #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..))]
     pub flow_flush_interval_secs: u64,
+
+    /// Interval in seconds between expired peer revocation checks (minimum 1)
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+    pub peer_expiry_check_secs: u64,
 }
 
 #[derive(Debug, clap::Args)]

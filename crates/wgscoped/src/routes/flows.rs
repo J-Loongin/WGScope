@@ -5,9 +5,17 @@ use axum::{
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder, Sqlite};
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 
-use crate::{auth::AuthUser, db, error::AppError, state::AppState};
+use crate::{
+    auth::AuthUser,
+    db,
+    error::AppError,
+    routes::peers::build_peer_with_runtime,
+    state::AppState,
+    wg::InterfaceLinkState,
+};
 
 #[derive(Serialize)]
 pub struct FlowStatusResponse {
@@ -359,11 +367,7 @@ pub struct FlowSummaryResponse {
     pub top_ports: Vec<TopPortEntry>,
 }
 
-pub async fn get_flow_summary(
-    State(state): State<AppState>,
-    _auth: AuthUser,
-    Query(query): Query<FlowSummaryQuery>,
-) -> Result<Json<FlowSummaryResponse>, AppError> {
+fn resolve_range_filter(query: &FlowSummaryQuery) -> Result<(String, bool, FlowFilter), AppError> {
     let range_str = non_empty_opt(query.range.as_deref())
         .unwrap_or("1h")
         .to_string();
@@ -411,6 +415,16 @@ pub async fn get_flow_summary(
         port: None,
         q_like: None,
     };
+
+    Ok((range_str, hourly_buckets, filter))
+}
+
+pub async fn get_flow_summary(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Query(query): Query<FlowSummaryQuery>,
+) -> Result<Json<FlowSummaryResponse>, AppError> {
+    let (range_str, hourly_buckets, filter) = resolve_range_filter(&query)?;
 
     let mut totals_qb = QueryBuilder::<Sqlite>::new(
         "SELECT COALESCE(SUM(bytes_sent), 0), COALESCE(SUM(bytes_recv), 0), COUNT(*) FROM flow_records",
@@ -482,5 +496,286 @@ pub async fn get_flow_summary(
         top_sources,
         top_destinations,
         top_ports,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct TopologyNode {
+    pub ip: String,
+    pub alias: String,
+    pub role: &'static str,
+    pub peer_id: Option<String>,
+    pub online: bool,
+    pub enabled: bool,
+    pub bytes_sent: i64,
+    pub bytes_recv: i64,
+    pub total_bytes: i64,
+    pub flow_count: i64,
+}
+
+#[derive(Serialize)]
+pub struct TopologyEdge {
+    pub src_ip: String,
+    pub src_alias: String,
+    pub dst_ip: String,
+    pub dst_alias: String,
+    pub bytes_sent: i64,
+    pub bytes_recv: i64,
+    pub total_bytes: i64,
+    pub flow_count: i64,
+    pub protocols: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct FlowTopologyResponse {
+    pub range: String,
+    pub nodes: Vec<TopologyNode>,
+    pub edges: Vec<TopologyEdge>,
+}
+
+#[derive(Debug, FromRow)]
+struct TopologyFlowAggRow {
+    src_ip: String,
+    dst_ip: String,
+    proto: String,
+    dst_port: i64,
+    src_alias_snapshot: String,
+    dst_alias_snapshot: String,
+    bytes_sent: i64,
+    bytes_recv: i64,
+    flow_count: i64,
+}
+
+#[derive(Default)]
+struct EdgeAcc {
+    bytes_sent: i64,
+    bytes_recv: i64,
+    total_bytes: i64,
+    flow_count: i64,
+    proto_bytes: HashMap<String, i64>,
+}
+
+pub async fn get_flow_topology(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Query(query): Query<FlowSummaryQuery>,
+) -> Result<Json<FlowTopologyResponse>, AppError> {
+    let (range_str, _hourly_buckets, filter) = resolve_range_filter(&query)?;
+
+    let iface = db::get_interface(&state.db).await?;
+    let peers = db::list_peers(&state.db).await?;
+    let ip_aliases = db::list_ip_aliases(&state.db).await?;
+
+    let (hub_online, runtime_map) = if iface.configured {
+        let link_state = state.wg.interface_state(&iface.name).await?;
+        let stats = state.wg.peer_stats(&iface.name).await?;
+        (link_state == InterfaceLinkState::Up, stats)
+    } else {
+        (false, HashMap::new())
+    };
+
+    let mut alias_map: HashMap<String, String> = HashMap::new();
+    for a in ip_aliases {
+        alias_map.insert(a.ip, a.alias);
+    }
+
+    let mut nodes_map: HashMap<String, TopologyNode> = HashMap::new();
+
+    if iface.configured {
+        let hub_ip = db::strip_cidr_prefix(&iface.address_cidr).to_string();
+        if !hub_ip.is_empty() {
+            let hub_alias = alias_map
+                .entry(hub_ip.clone())
+                .or_insert_with(|| format!("{}-server", iface.name))
+                .clone();
+            nodes_map.insert(
+                hub_ip.clone(),
+                TopologyNode {
+                    ip: hub_ip,
+                    alias: hub_alias,
+                    role: "hub",
+                    peer_id: None,
+                    online: hub_online,
+                    enabled: true,
+                    bytes_sent: 0,
+                    bytes_recv: 0,
+                    total_bytes: 0,
+                    flow_count: 0,
+                },
+            );
+        }
+    }
+
+    let now_epoch = db::now_utc().timestamp();
+    for peer in &peers {
+        let peer_ip = db::strip_cidr_prefix(&peer.tunnel_ip).to_string();
+        if peer_ip.is_empty() {
+            continue;
+        }
+        alias_map.insert(peer_ip.clone(), peer.alias.clone());
+        let dto = build_peer_with_runtime(peer, runtime_map.get(&peer.public_key), now_epoch);
+        nodes_map.insert(
+            peer_ip.clone(),
+            TopologyNode {
+                ip: peer_ip,
+                alias: peer.alias.clone(),
+                role: "peer",
+                peer_id: Some(peer.id.clone()),
+                online: dto.runtime.online,
+                enabled: peer.enabled,
+                bytes_sent: 0,
+                bytes_recv: 0,
+                total_bytes: 0,
+                flow_count: 0,
+            },
+        );
+    }
+
+    let mut qb = QueryBuilder::<Sqlite>::new(
+        "SELECT src_ip,
+                dst_ip,
+                proto,
+                dst_port,
+                COALESCE(MAX(NULLIF(src_alias_snapshot, '')), '') AS src_alias_snapshot,
+                COALESCE(MAX(NULLIF(dst_alias_snapshot, '')), '') AS dst_alias_snapshot,
+                COALESCE(SUM(bytes_sent), 0) AS bytes_sent,
+                COALESCE(SUM(bytes_recv), 0) AS bytes_recv,
+                COUNT(*) AS flow_count
+         FROM flow_records",
+    );
+    push_flow_where(&mut qb, &filter);
+    qb.push(" GROUP BY src_ip, dst_ip, proto, dst_port");
+    let rows: Vec<TopologyFlowAggRow> = qb.build_query_as().fetch_all(&state.db).await?;
+
+    let mut edges_map: HashMap<(String, String), EdgeAcc> = HashMap::new();
+
+    for row in rows {
+        let row_total = row.bytes_sent.saturating_add(row.bytes_recv);
+
+        let src_node = nodes_map.entry(row.src_ip.clone()).or_insert_with(|| {
+            let alias = alias_map
+                .get(&row.src_ip)
+                .cloned()
+                .unwrap_or_else(|| row.src_alias_snapshot.clone());
+            TopologyNode {
+                ip: row.src_ip.clone(),
+                alias,
+                role: "external",
+                peer_id: None,
+                online: false,
+                enabled: false,
+                bytes_sent: 0,
+                bytes_recv: 0,
+                total_bytes: 0,
+                flow_count: 0,
+            }
+        });
+        if src_node.alias.is_empty() && !row.src_alias_snapshot.is_empty() {
+            src_node.alias = row.src_alias_snapshot.clone();
+        }
+        src_node.bytes_sent = src_node.bytes_sent.saturating_add(row.bytes_sent);
+        src_node.bytes_recv = src_node.bytes_recv.saturating_add(row.bytes_recv);
+        src_node.total_bytes = src_node.total_bytes.saturating_add(row_total);
+        src_node.flow_count = src_node.flow_count.saturating_add(row.flow_count);
+
+        if row.dst_ip != row.src_ip {
+            let dst_node = nodes_map.entry(row.dst_ip.clone()).or_insert_with(|| {
+                let alias = alias_map
+                    .get(&row.dst_ip)
+                    .cloned()
+                    .unwrap_or_else(|| row.dst_alias_snapshot.clone());
+                TopologyNode {
+                    ip: row.dst_ip.clone(),
+                    alias,
+                    role: "external",
+                    peer_id: None,
+                    online: false,
+                    enabled: false,
+                    bytes_sent: 0,
+                    bytes_recv: 0,
+                    total_bytes: 0,
+                    flow_count: 0,
+                }
+            });
+            if dst_node.alias.is_empty() && !row.dst_alias_snapshot.is_empty() {
+                dst_node.alias = row.dst_alias_snapshot.clone();
+            }
+            dst_node.bytes_sent = dst_node.bytes_sent.saturating_add(row.bytes_recv);
+            dst_node.bytes_recv = dst_node.bytes_recv.saturating_add(row.bytes_sent);
+            dst_node.total_bytes = dst_node.total_bytes.saturating_add(row_total);
+            dst_node.flow_count = dst_node.flow_count.saturating_add(row.flow_count);
+        }
+
+        let proto_label = match row.proto.as_str() {
+            "TCP" | "UDP" => format!("{}:{}", row.proto, row.dst_port),
+            "ICMP" => "ICMP".to_string(),
+            _ => "OTHER".to_string(),
+        };
+
+        let edge = edges_map
+            .entry((row.src_ip, row.dst_ip))
+            .or_default();
+        edge.bytes_sent = edge.bytes_sent.saturating_add(row.bytes_sent);
+        edge.bytes_recv = edge.bytes_recv.saturating_add(row.bytes_recv);
+        edge.total_bytes = edge.total_bytes.saturating_add(row_total);
+        edge.flow_count = edge.flow_count.saturating_add(row.flow_count);
+        *edge.proto_bytes.entry(proto_label).or_insert(0) += row_total;
+    }
+
+    let mut edges: Vec<TopologyEdge> = edges_map
+        .into_iter()
+        .map(|((src_ip, dst_ip), acc)| {
+            let mut protos: Vec<(String, i64)> = acc.proto_bytes.into_iter().collect();
+            protos.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            protos.truncate(8);
+            let protocols = protos.into_iter().map(|(label, _)| label).collect();
+
+            let src_alias = nodes_map
+                .get(&src_ip)
+                .map(|n| n.alias.clone())
+                .unwrap_or_default();
+            let dst_alias = nodes_map
+                .get(&dst_ip)
+                .map(|n| n.alias.clone())
+                .unwrap_or_default();
+
+            TopologyEdge {
+                src_ip,
+                src_alias,
+                dst_ip,
+                dst_alias,
+                bytes_sent: acc.bytes_sent,
+                bytes_recv: acc.bytes_recv,
+                total_bytes: acc.total_bytes,
+                flow_count: acc.flow_count,
+                protocols,
+            }
+        })
+        .collect();
+
+    edges.sort_by(|a, b| {
+        b.total_bytes
+            .cmp(&a.total_bytes)
+            .then_with(|| a.src_ip.cmp(&b.src_ip))
+            .then_with(|| a.dst_ip.cmp(&b.dst_ip))
+    });
+
+    let mut nodes: Vec<TopologyNode> = nodes_map.into_values().collect();
+    nodes.sort_by(|a, b| {
+        let rank = |role: &str| match role {
+            "hub" => 0,
+            "peer" => 1,
+            _ => 2,
+        };
+        rank(a.role)
+            .cmp(&rank(b.role))
+            .then_with(|| b.total_bytes.cmp(&a.total_bytes))
+            .then_with(|| a.ip.cmp(&b.ip))
+    });
+
+    Ok(Json(FlowTopologyResponse {
+        range: range_str,
+        nodes,
+        edges,
     }))
 }
