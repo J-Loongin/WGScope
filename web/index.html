@@ -1,14 +1,32 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#09090b" />
+    <meta name="theme-color" content="#f8fafc" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>WGScope — WireGuard Management Console</title>
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem("wgscope-theme") || "system";
+          var isDark =
+            pref === "dark" ||
+            (pref === "system" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.classList.toggle("dark", isDark);
+          document.documentElement.style.colorScheme = isDark ? "dark" : "light";
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute("content", isDark ? "#09090b" : "#f8fafc");
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body
-    class="bg-zinc-950 text-zinc-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200"
+    class="bg-canvas text-primary antialiased selection:bg-emerald-500/20 selection:text-emerald-700 dark:selection:text-emerald-200"
   >
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

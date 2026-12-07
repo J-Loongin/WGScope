@@ -30,6 +30,7 @@ import type {
   IpAlias,
   PeerWithRuntime,
 } from "../api/types.ts";
+import { useTheme } from "../hooks/useTheme.tsx";
 import { formatBytes, formatDateTime, formatRelativeTime } from "../utils/format.ts";
 
 export interface FlowNodeFilter {
@@ -91,21 +92,21 @@ function modeBadgeStyle(mode: FlowCollectorMode): {
 } {
   if (mode === "ebpf") {
     return {
-      classes: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-      dot: "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]",
+      classes: "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+      dot: "bg-emerald-500",
       label: "ebpf",
     };
   }
   if (mode === "mock") {
     return {
-      classes: "border-sky-500/30 bg-sky-500/10 text-sky-300",
-      dot: "bg-sky-400",
+      classes: "border-subtle bg-surface-subtle text-secondary",
+      dot: "bg-sky-500",
       label: "mock",
     };
   }
   return {
-    classes: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-    dot: "bg-amber-400",
+    classes: "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    dot: "bg-amber-500",
     label: "unavailable",
   };
 }
@@ -113,15 +114,15 @@ function modeBadgeStyle(mode: FlowCollectorMode): {
 function protoBadgeClass(proto: string): string {
   const normalized = proto.toUpperCase();
   if (normalized === "TCP") {
-    return "border-cyan-500/30 bg-cyan-500/10 text-cyan-300";
+    return "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300";
   }
   if (normalized === "UDP") {
-    return "border-violet-500/30 bg-violet-500/10 text-violet-300";
+    return "border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300";
   }
   if (normalized === "ICMP") {
-    return "border-amber-500/30 bg-amber-500/10 text-amber-300";
+    return "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300";
   }
-  return "border-zinc-700 bg-zinc-800/80 text-zinc-300";
+  return "border-subtle bg-surface-subtle text-secondary";
 }
 
 function formatBucketLabel(isoString: string, range: FlowRange): string {
@@ -295,15 +296,15 @@ export function FlowsPage({
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Traffic</h1>
-          <p className="mt-0.5 text-xs text-zinc-400">
+          <h1 className="text-2xl font-semibold tracking-tight text-primary">Traffic</h1>
+          <p className="mt-0.5 text-[13px] text-secondary">
             5-tuple eBPF flow telemetry, top talkers, port breakdown, and custom IP aliases.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Range Selector */}
-          <div className="flex items-center gap-0.5 rounded-lg border border-zinc-800 bg-zinc-900 p-1">
+          <div className="flex items-center gap-0.5 rounded-lg border border-subtle bg-surface-subtle p-1">
             {RANGE_OPTIONS.map((opt) => {
               const active = range === opt.value;
               return (
@@ -313,8 +314,8 @@ export function FlowsPage({
                   onClick={() => setRange(opt.value)}
                   className={`rounded-md px-2.5 py-1 font-mono text-xs font-medium transition ${
                     active
-                      ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                      : "text-zinc-400 hover:text-zinc-200"
+                      ? "bg-surface text-primary shadow-xs ring-1 ring-subtle"
+                      : "text-muted hover:text-primary"
                   }`}
                 >
                   {opt.label}
@@ -331,13 +332,13 @@ export function FlowsPage({
             onClick={() => setAutoRefresh((v) => !v)}
             className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
               autoRefresh
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                : "border-subtle bg-surface text-secondary hover:text-primary"
             }`}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                autoRefresh ? "animate-pulse bg-emerald-400" : "bg-zinc-600"
+                autoRefresh ? "animate-pulse bg-emerald-500" : "bg-muted"
               }`}
             />
             Auto 10s
@@ -348,7 +349,7 @@ export function FlowsPage({
             type="button"
             onClick={() => void loadData(true)}
             disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-secondary shadow-xs transition hover:border-strong hover:bg-surface-hover hover:text-primary disabled:opacity-50 dark:shadow-none"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             Refresh
@@ -358,9 +359,9 @@ export function FlowsPage({
           <button
             type="button"
             onClick={() => setAliasesModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 transition hover:bg-cyan-500/20"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-secondary shadow-xs transition hover:border-strong hover:bg-surface-hover hover:text-primary dark:shadow-none"
           >
-            <Tag className="h-3.5 w-3.5" />
+            <Tag className="h-3.5 w-3.5 text-muted" />
             IP Aliases
           </button>
         </div>
@@ -369,7 +370,7 @@ export function FlowsPage({
       {/* Collector Status Banner */}
       {status && modeStyle && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-subtle bg-surface px-4 py-3 shadow-xs dark:shadow-none">
             <div className="flex flex-wrap items-center gap-2.5">
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs font-medium ${modeStyle.classes}`}
@@ -381,38 +382,46 @@ export function FlowsPage({
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
                   status.attached
-                    ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-300"
-                    : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                    ? "border-subtle bg-surface-subtle text-secondary"
+                    : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300"
                 }`}
               >
-                <Activity className="h-3 w-3" />
+                <Activity
+                  className={`h-3 w-3 ${
+                    status.attached
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-amber-600 dark:text-amber-400"
+                  }`}
+                />
                 {status.attached
                   ? `Attached (${status.interface})`
                   : `Detached (${status.interface})`}
               </span>
 
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950 px-2.5 py-0.5 font-mono text-xs text-zinc-300">
-                <Layers className="h-3 w-3 text-zinc-500" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 font-mono text-xs text-secondary">
+                <Layers className="h-3 w-3 text-muted" />
                 {status.active_map_entries} active map{" "}
                 {status.active_map_entries === 1 ? "entry" : "entries"}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-zinc-400">
+            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted">
               <span className="inline-flex items-center gap-1">
-                <Clock className="h-3 w-3 text-zinc-500" />
+                <Clock className="h-3 w-3" />
                 {status.retention_days}d retention
               </span>
-              <span className="text-zinc-700">|</span>
+              <span>|</span>
               <span>{status.flush_interval_secs}s flush</span>
             </div>
           </div>
 
           {status.last_error && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <div>
-                <span className="font-semibold text-amber-100">Collector Warning: </span>
+                <span className="font-semibold text-amber-900 dark:text-amber-100">
+                  Collector Warning:{" "}
+                </span>
                 <span className="font-mono">{status.last_error}</span>
               </div>
             </div>
@@ -421,8 +430,8 @@ export function FlowsPage({
       )}
 
       {error && (
-        <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+        <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
           <span>{error}</span>
         </div>
       )}
@@ -435,7 +444,7 @@ export function FlowsPage({
           title="Top Sources"
           subtitle="Highest outbound tunnel sources"
           items={summary?.top_sources ?? []}
-          accent="cyan"
+          accent="sky"
         />
         <TopEndpointsCard
           title="Top Destinations"
@@ -447,17 +456,17 @@ export function FlowsPage({
       </div>
 
       {/* 5-Tuple Flow Audit Table */}
-      <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/70">
-        <div className="space-y-3 border-b border-zinc-800 px-5 py-4">
+      <div className="overflow-hidden rounded-xl border border-subtle bg-surface shadow-xs dark:shadow-none">
+        <div className="space-y-3 border-b border-subtle px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <ArrowDownUp className="h-4 w-4 text-emerald-400" />
-              <h2 className="text-sm font-semibold text-zinc-100">5-Tuple Flow Audit</h2>
+              <ArrowDownUp className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <h2 className="text-sm font-semibold text-primary">5-Tuple Flow Audit</h2>
               {peerFilter && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                   <span>
                     Peer: <strong className="font-semibold">{peerFilter.alias}</strong>{" "}
-                    <span className="font-mono text-[11px] text-emerald-400/90">
+                    <span className="font-mono text-[11px] opacity-85">
                       ({peerFilter.tunnel_ip})
                     </span>
                   </span>
@@ -472,26 +481,24 @@ export function FlowsPage({
                 </span>
               )}
               {nodeFilter && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-medium text-cyan-300">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 text-xs font-medium text-primary">
                   <span>
                     Node:{" "}
                     <strong className="font-semibold">{nodeFilter.alias || nodeFilter.ip}</strong>{" "}
-                    <span className="font-mono text-[11px] text-cyan-400/90">
-                      ({nodeFilter.ip})
-                    </span>
+                    <span className="font-mono text-[11px] text-secondary">({nodeFilter.ip})</span>
                   </span>
                   <button
                     type="button"
                     onClick={onClearNodeFilter}
                     aria-label="Clear node filter"
-                    className="rounded-full p-0.5 hover:bg-cyan-500/20"
+                    className="rounded-full p-0.5 text-muted hover:bg-surface-hover hover:text-primary"
                   >
                     <X className="h-3 w-3" />
                   </button>
                 </span>
               )}
               {edgeFilter && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-0.5 text-xs font-medium text-violet-300">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 text-xs font-medium text-primary">
                   <span>
                     Link:{" "}
                     <strong className="font-semibold">
@@ -501,7 +508,7 @@ export function FlowsPage({
                     <strong className="font-semibold">
                       {edgeFilter.dst_alias || edgeFilter.dst_ip}
                     </strong>{" "}
-                    <span className="font-mono text-[11px] text-violet-300/90">
+                    <span className="font-mono text-[11px] text-secondary">
                       ({edgeFilter.src_ip} → {edgeFilter.dst_ip})
                     </span>
                   </span>
@@ -509,7 +516,7 @@ export function FlowsPage({
                     type="button"
                     onClick={onClearEdgeFilter}
                     aria-label="Clear link filter"
-                    className="rounded-full p-0.5 hover:bg-violet-500/20"
+                    className="rounded-full p-0.5 text-muted hover:bg-surface-hover hover:text-primary"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -517,7 +524,7 @@ export function FlowsPage({
               )}
             </div>
 
-            <span className="font-mono text-xs text-zinc-400">
+            <span className="font-mono text-xs text-secondary">
               {flows.total} {flows.total === 1 ? "flow" : "flows"}
             </span>
           </div>
@@ -525,18 +532,18 @@ export function FlowsPage({
           {/* Filter Controls */}
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative min-w-[220px] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search IP, alias, protocol, or port..."
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input py-1.5 pl-8 pr-3 text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
 
             {/* Protocol filter */}
-            <div className="flex items-center gap-0.5 rounded-lg border border-zinc-800 bg-zinc-950 p-1">
+            <div className="flex items-center gap-0.5 rounded-lg border border-subtle bg-surface-subtle p-1">
               {PROTO_OPTIONS.map((opt) => {
                 const active = protoFilter === opt.value;
                 return (
@@ -546,8 +553,8 @@ export function FlowsPage({
                     onClick={() => setProtoFilter(opt.value)}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                       active
-                        ? "bg-zinc-800 text-zinc-100 shadow-sm"
-                        : "text-zinc-400 hover:text-zinc-200"
+                        ? "bg-surface text-primary shadow-xs ring-1 ring-subtle"
+                        : "text-muted hover:text-primary"
                     }`}
                   >
                     {opt.label}
@@ -565,18 +572,18 @@ export function FlowsPage({
               onChange={(e) => setPortInput(e.target.value)}
               placeholder="Port"
               aria-label="Filter by port"
-              className="w-24 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              className="w-24 rounded-lg border border-subtle bg-input px-2.5 py-1.5 font-mono text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
             />
 
             {/* Sort toggle */}
-            <div className="flex items-center gap-0.5 rounded-lg border border-zinc-800 bg-zinc-950 p-1">
+            <div className="flex items-center gap-0.5 rounded-lg border border-subtle bg-surface-subtle p-1">
               <button
                 type="button"
                 onClick={() => setSortBy("last_seen")}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                   sortBy === "last_seen"
-                    ? "bg-zinc-800 text-zinc-100"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    ? "bg-surface text-primary shadow-xs ring-1 ring-subtle"
+                    : "text-muted hover:text-primary"
                 }`}
               >
                 Last Seen
@@ -586,8 +593,8 @@ export function FlowsPage({
                 onClick={() => setSortBy("bytes")}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                   sortBy === "bytes"
-                    ? "bg-zinc-800 text-zinc-100"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    ? "bg-surface text-primary shadow-xs ring-1 ring-subtle"
+                    : "text-muted hover:text-primary"
                 }`}
               >
                 Top Bytes
@@ -597,18 +604,18 @@ export function FlowsPage({
         </div>
 
         {loading && flows.items.length === 0 ? (
-          <div className="flex h-48 items-center justify-center text-xs text-zinc-400">
+          <div className="flex h-48 items-center justify-center text-xs text-secondary">
             Loading 5-tuple flow telemetry...
           </div>
         ) : flows.items.length === 0 ? (
-          <div className="px-5 py-12 text-center text-xs text-zinc-500">
+          <div className="px-5 py-12 text-center text-xs text-muted">
             No flow records matched the current time window and filters.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-zinc-800 bg-zinc-950/60 text-[11px] uppercase tracking-wider text-zinc-500">
+                <tr className="border-b border-subtle bg-surface-subtle text-[11px] uppercase tracking-wider text-muted">
                   <th className="px-4 py-3 font-medium">Source → Destination</th>
                   <th className="px-4 py-3 font-medium">Protocol</th>
                   <th className="px-4 py-3 font-medium">First / Last Seen</th>
@@ -617,7 +624,7 @@ export function FlowsPage({
                   <th className="px-4 py-3 text-right font-medium">Packets</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/80">
+              <tbody className="divide-y divide-subtle">
                 {flows.items.map((flow) => (
                   <FlowRow key={flow.id} flow={flow} />
                 ))}
@@ -626,8 +633,8 @@ export function FlowsPage({
           </div>
         )}
 
-        <div className="flex items-center justify-between border-t border-zinc-800 bg-zinc-950/60 px-5 py-3">
-          <span className="font-mono text-xs text-zinc-400">
+        <div className="flex items-center justify-between border-t border-subtle bg-surface-subtle px-5 py-3">
+          <span className="font-mono text-xs text-secondary">
             Page {currentPage} of {totalPages}
           </span>
           <div className="flex items-center gap-2">
@@ -635,7 +642,7 @@ export function FlowsPage({
               type="button"
               disabled={offset === 0 || loading}
               onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-secondary transition hover:border-strong hover:bg-surface-hover hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
               Previous
@@ -644,7 +651,7 @@ export function FlowsPage({
               type="button"
               disabled={offset + PAGE_SIZE >= flows.total || loading}
               onClick={() => setOffset((prev) => prev + PAGE_SIZE)}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-secondary transition hover:border-strong hover:bg-surface-hover hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
             >
               Next
               <ChevronRight className="h-3.5 w-3.5" />
@@ -666,27 +673,27 @@ export function FlowsPage({
 function FlowRow({ flow }: { flow: FlowRecord }) {
   const totalPackets = flow.packets_sent + flow.packets_recv;
   return (
-    <tr className="hover:bg-zinc-900/90">
+    <tr className="transition hover:bg-surface-hover">
       <td className="px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           {/* Source */}
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-zinc-100">
+            <div className="text-xs font-semibold text-primary">
               {flow.src_alias_snapshot || "Unaliased"}
             </div>
-            <div className="font-mono text-[11px] text-cyan-300">
+            <div className="font-mono text-[11px] text-secondary">
               {flow.src_ip}:{flow.src_port}
             </div>
           </div>
 
-          <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+          <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted" />
 
           {/* Destination */}
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-zinc-100">
+            <div className="text-xs font-semibold text-primary">
               {flow.dst_alias_snapshot || "Unaliased"}
             </div>
-            <div className="font-mono text-[11px] text-emerald-400">
+            <div className="font-mono text-[11px] text-secondary">
               {flow.dst_ip}:{flow.dst_port}
             </div>
           </div>
@@ -703,28 +710,34 @@ function FlowRow({ flow }: { flow: FlowRecord }) {
 
       <td className="whitespace-nowrap px-4 py-3">
         <div
-          className="font-mono text-xs text-zinc-200"
+          className="font-mono text-xs text-primary"
           title={`Last seen: ${formatDateTime(flow.last_seen_at)}`}
         >
           {formatRelativeTime(flow.last_seen_at)}
         </div>
-        <div className="font-mono text-[10px] text-zinc-500">
+        <div className="font-mono text-[10px] text-muted">
           {formatDateTime(flow.first_seen_at)} → {formatDateTime(flow.last_seen_at)}
         </div>
       </td>
 
-      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-[11px]">
-        <div className="text-cyan-400">↑ {formatBytes(flow.bytes_sent)}</div>
-        <div className="text-emerald-400">↓ {formatBytes(flow.bytes_recv)}</div>
+      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-[11px] text-primary">
+        <div>
+          <span className="mr-0.5 text-sky-600 dark:text-sky-400">↑</span>
+          {formatBytes(flow.bytes_sent)}
+        </div>
+        <div>
+          <span className="mr-0.5 text-emerald-600 dark:text-emerald-400">↓</span>
+          {formatBytes(flow.bytes_recv)}
+        </div>
       </td>
 
-      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold text-zinc-100">
+      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold text-primary">
         {formatBytes(flow.total_bytes)}
       </td>
 
-      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-[11px] text-zinc-300">
+      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-[11px] text-secondary">
         <div>{totalPackets.toLocaleString()}</div>
-        <div className="text-[10px] text-zinc-500">
+        <div className="text-[10px] text-muted">
           ↑{flow.packets_sent} / ↓{flow.packets_recv}
         </div>
       </td>
@@ -741,6 +754,8 @@ function TrafficTrendChart({
   range: FlowRange;
   loading: boolean;
 }) {
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const points = summary?.timeseries ?? [];
 
@@ -777,50 +792,59 @@ function TrafficTrendChart({
 
   const hoveredPoint = hoveredIdx !== null ? points[hoveredIdx] : undefined;
 
+  const gridStroke = isDark ? "#27272a" : "#e2e8f0";
+  const labelFill = isDark ? "#71717a" : "#64748b";
+  const hoverColFill = isDark ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.04)";
+  const recvColor = isDark ? "#10b981" : "#059669";
+  const recvHoverColor = isDark ? "#34d399" : "#10b981";
+  const sentColor = isDark ? "#0ea5e9" : "#0284c7";
+  const sentHoverColor = isDark ? "#38bdf8" : "#0ea5e9";
+
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5">
+    <div className="rounded-xl border border-subtle bg-surface p-5 shadow-xs dark:shadow-none">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">Traffic Trend ({range})</h2>
-          <p className="mt-0.5 text-[11px] text-zinc-400">
+          <h2 className="text-sm font-semibold text-primary">Traffic Trend ({range})</h2>
+          <p className="mt-0.5 text-[11px] text-secondary">
             Stacked Sent vs Received bytes across 1-minute / aggregated buckets
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-4 text-xs">
           <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-cyan-400" />
-            <span className="text-zinc-400">Sent:</span>
-            <span className="font-mono font-semibold text-cyan-300">
+            <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" />
+            <span className="text-secondary">Sent:</span>
+            <span className="font-mono font-semibold text-primary">
               {formatBytes(summary?.total_bytes_sent ?? 0)}
             </span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-emerald-400" />
-            <span className="text-zinc-400">Recv:</span>
-            <span className="font-mono font-semibold text-emerald-300">
+            <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
+            <span className="text-secondary">Recv:</span>
+            <span className="font-mono font-semibold text-primary">
               {formatBytes(summary?.total_bytes_recv ?? 0)}
             </span>
           </div>
-          <div className="font-mono text-zinc-400">
-            {(summary?.total_flows ?? 0).toLocaleString()} flows
+          <div className="font-mono text-secondary">
+            {(summary?.total_flows ?? 0).toLocaleString()}{" "}
+            {(summary?.total_flows ?? 0) === 1 ? "flow" : "flows"}
           </div>
         </div>
       </div>
 
       {loading && points.length === 0 ? (
-        <div className="flex h-52 items-center justify-center text-xs text-zinc-500">
+        <div className="flex h-52 items-center justify-center text-xs text-muted">
           Loading traffic timeseries...
         </div>
       ) : points.length === 0 ? (
-        <div className="flex h-52 items-center justify-center rounded-lg border border-dashed border-zinc-800 bg-zinc-950/50 text-xs text-zinc-500">
+        <div className="flex h-52 items-center justify-center rounded-lg border border-dashed border-subtle bg-surface-subtle text-xs text-muted">
           No traffic buckets recorded in this window.
         </div>
       ) : (
         <div className="relative">
           <svg
             viewBox={`0 0 ${width} ${height}`}
-            className="h-56 w-full overflow-visible select-none"
+            className="h-56 w-full select-none overflow-visible"
             role="img"
             aria-label="Traffic trend stacked bar chart"
           >
@@ -832,7 +856,7 @@ function TrafficTrendChart({
                   y1={tick.y}
                   x2={width - pad.right}
                   y2={tick.y}
-                  stroke="#27272a"
+                  stroke={gridStroke}
                   strokeDasharray={tick.ratio === 0 ? undefined : "3 3"}
                   strokeWidth={1}
                 />
@@ -840,7 +864,8 @@ function TrafficTrendChart({
                   x={pad.left - 8}
                   y={tick.y + 3}
                   textAnchor="end"
-                  className="fill-zinc-500 font-mono text-[10px]"
+                  fill={labelFill}
+                  className="font-mono text-[10px]"
                 >
                   {formatBytes(tick.value)}
                 </text>
@@ -875,7 +900,7 @@ function TrafficTrendChart({
                       y={pad.top}
                       width={barStep}
                       height={plotH}
-                      fill="rgba(255,255,255,0.04)"
+                      fill={hoverColFill}
                     />
                   )}
 
@@ -886,7 +911,7 @@ function TrafficTrendChart({
                       width={barWidth}
                       height={adjustedRecvH}
                       rx={adjustedSentH > 0 ? 0 : 2}
-                      fill={isHovered ? "#34d399" : "#10b981"}
+                      fill={isHovered ? recvHoverColor : recvColor}
                       opacity={isHovered ? 1 : 0.85}
                     />
                   )}
@@ -898,7 +923,7 @@ function TrafficTrendChart({
                       width={barWidth}
                       height={adjustedSentH}
                       rx={2}
-                      fill={isHovered ? "#22d3ee" : "#06b6d4"}
+                      fill={isHovered ? sentHoverColor : sentColor}
                       opacity={isHovered ? 1 : 0.85}
                     />
                   )}
@@ -929,7 +954,8 @@ function TrafficTrendChart({
                   x={xCenter}
                   y={height - 6}
                   textAnchor="middle"
-                  className="fill-zinc-500 font-mono text-[10px]"
+                  fill={labelFill}
+                  className="font-mono text-[10px]"
                 >
                   {formatBucketLabel(pt.bucket, range)}
                 </text>
@@ -940,7 +966,7 @@ function TrafficTrendChart({
           {/* Floating Tooltip */}
           {hoveredPoint && hoveredIdx !== null && (
             <div
-              className="pointer-events-none absolute top-2 z-10 w-52 rounded-lg border border-zinc-700 bg-zinc-950/95 p-2.5 text-[11px] shadow-xl backdrop-blur"
+              className="pointer-events-none absolute top-2 z-10 w-52 rounded-lg border border-strong bg-surface p-2.5 text-[11px] shadow-xl"
               style={{
                 left:
                   hoveredIdx > points.length * 0.65
@@ -949,21 +975,21 @@ function TrafficTrendChart({
                 right: hoveredIdx > points.length * 0.65 ? "12px" : undefined,
               }}
             >
-              <div className="mb-1.5 border-b border-zinc-800 pb-1 font-mono text-[10px] text-zinc-400">
+              <div className="mb-1.5 border-b border-subtle pb-1 font-mono text-[10px] text-muted">
                 {formatDateTime(hoveredPoint.bucket)}
               </div>
               <div className="space-y-1 font-mono">
                 <div className="flex justify-between">
-                  <span className="text-cyan-400">Sent</span>
-                  <span className="text-zinc-100">{formatBytes(hoveredPoint.bytes_sent)}</span>
+                  <span className="text-sky-600 dark:text-sky-400">Sent</span>
+                  <span className="text-primary">{formatBytes(hoveredPoint.bytes_sent)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-emerald-400">Recv</span>
-                  <span className="text-zinc-100">{formatBytes(hoveredPoint.bytes_recv)}</span>
+                  <span className="text-emerald-600 dark:text-emerald-400">Recv</span>
+                  <span className="text-primary">{formatBytes(hoveredPoint.bytes_recv)}</span>
                 </div>
-                <div className="flex justify-between border-t border-zinc-800/80 pt-1">
-                  <span className="text-zinc-400">Flows</span>
-                  <span className="text-zinc-200">{hoveredPoint.flows}</span>
+                <div className="flex justify-between border-t border-subtle pt-1">
+                  <span className="text-muted">Flows</span>
+                  <span className="text-secondary">{hoveredPoint.flows}</span>
                 </div>
               </div>
             </div>
@@ -983,22 +1009,22 @@ function TopEndpointsCard({
   title: string;
   subtitle: string;
   items: FlowSummaryResponse["top_sources"];
-  accent: "cyan" | "emerald";
+  accent: "sky" | "emerald";
 }) {
   const maxBytes = items.reduce((max, item) => Math.max(max, item.total_bytes), 0);
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4">
+    <div className="rounded-xl border border-subtle bg-surface p-4 shadow-xs dark:shadow-none">
       <div className="mb-3 flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>
-          <p className="text-[11px] text-zinc-500">{subtitle}</p>
+          <h3 className="text-sm font-semibold text-primary">{title}</h3>
+          <p className="text-[11px] text-muted">{subtitle}</p>
         </div>
-        <Server className={`h-4 w-4 ${accent === "cyan" ? "text-cyan-400" : "text-emerald-400"}`} />
+        <Server className="h-4 w-4 text-muted" />
       </div>
 
       {items.length === 0 ? (
-        <div className="py-8 text-center text-xs text-zinc-500">No endpoint activity recorded.</div>
+        <div className="py-8 text-center text-xs text-muted">No endpoint activity recorded.</div>
       ) : (
         <div className="space-y-2.5">
           {items.slice(0, 5).map((item) => {
@@ -1007,28 +1033,28 @@ function TopEndpointsCard({
             return (
               <div
                 key={item.ip}
-                className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-3 py-2"
+                className="rounded-lg border border-subtle bg-surface-subtle/60 px-3 py-2"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold text-zinc-100">
+                    <div className="truncate text-xs font-semibold text-primary">
                       {item.alias || "Unaliased"}
                     </div>
-                    <div className="font-mono text-[11px] text-zinc-400">{item.ip}</div>
+                    <div className="font-mono text-[11px] text-secondary">{item.ip}</div>
                   </div>
                   <div className="shrink-0 text-right">
-                    <div className="font-mono text-xs font-semibold text-zinc-100">
+                    <div className="font-mono text-xs font-semibold text-primary">
                       {formatBytes(item.total_bytes)}
                     </div>
-                    <div className="font-mono text-[10px] text-zinc-500">
+                    <div className="font-mono text-[10px] text-muted">
                       {item.flows} {item.flows === 1 ? "flow" : "flows"}
                     </div>
                   </div>
                 </div>
-                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-zinc-800">
+                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-subtle">
                   <div
                     className={`h-full rounded-full ${
-                      accent === "cyan" ? "bg-cyan-500" : "bg-emerald-500"
+                      accent === "sky" ? "bg-sky-500/80" : "bg-emerald-500/80"
                     }`}
                     style={{ width: `${pct}%` }}
                   />
@@ -1046,17 +1072,17 @@ function TopPortsCard({ items }: { items: FlowSummaryResponse["top_ports"] }) {
   const maxBytes = items.reduce((max, item) => Math.max(max, item.total_bytes), 0);
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4">
+    <div className="rounded-xl border border-subtle bg-surface p-4 shadow-xs dark:shadow-none">
       <div className="mb-3 flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-zinc-100">Top Ports / Services</h3>
-          <p className="text-[11px] text-zinc-500">Dominant L4 protocols and ports</p>
+          <h3 className="text-sm font-semibold text-primary">Top Ports / Services</h3>
+          <p className="text-[11px] text-muted">Dominant L4 protocols and ports</p>
         </div>
-        <Layers className="h-4 w-4 text-violet-400" />
+        <Layers className="h-4 w-4 text-muted" />
       </div>
 
       {items.length === 0 ? (
-        <div className="py-8 text-center text-xs text-zinc-500">No port breakdown recorded.</div>
+        <div className="py-8 text-center text-xs text-muted">No port breakdown recorded.</div>
       ) : (
         <div className="space-y-2.5">
           {items.slice(0, 5).map((item) => {
@@ -1066,30 +1092,33 @@ function TopPortsCard({ items }: { items: FlowSummaryResponse["top_ports"] }) {
             return (
               <div
                 key={`${item.proto}:${item.port}`}
-                className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-3 py-2"
+                className="rounded-lg border border-subtle bg-surface-subtle/60 px-3 py-2"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span
-                      className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${protoBadgeClass(item.proto)}`}
+                      className={`rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${protoBadgeClass(item.proto)}`}
                     >
                       {item.proto}:{item.port}
                     </span>
                     {service && (
-                      <span className="font-mono text-[11px] text-zinc-400">{service}</span>
+                      <span className="font-mono text-[11px] text-secondary">{service}</span>
                     )}
                   </div>
                   <div className="shrink-0 text-right">
-                    <div className="font-mono text-xs font-semibold text-zinc-100">
+                    <div className="font-mono text-xs font-semibold text-primary">
                       {formatBytes(item.total_bytes)}
                     </div>
-                    <div className="font-mono text-[10px] text-zinc-500">
+                    <div className="font-mono text-[10px] text-muted">
                       {item.flows} {item.flows === 1 ? "flow" : "flows"}
                     </div>
                   </div>
                 </div>
-                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-zinc-800">
-                  <div className="h-full rounded-full bg-violet-500" style={{ width: `${pct}%` }} />
+                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-subtle">
+                  <div
+                    className="h-full rounded-full bg-indigo-500/75"
+                    style={{ width: `${pct}%` }}
+                  />
                 </div>
               </div>
             );
@@ -1190,12 +1219,12 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-strong bg-surface shadow-2xl">
+        <div className="flex items-center justify-between border-b border-subtle px-5 py-4">
           <div>
-            <h3 className="text-base font-semibold text-zinc-100">Custom IP Aliases</h3>
-            <p className="mt-0.5 text-xs text-zinc-400">
+            <h3 className="text-base font-semibold text-primary">Custom IP Aliases</h3>
+            <p className="mt-0.5 text-xs text-secondary">
               Label non-peer IPs (gateways, LAN servers, external endpoints) for flow auditing.
             </p>
           </div>
@@ -1203,7 +1232,7 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
             type="button"
             onClick={onClose}
             aria-label="Close IP aliases modal"
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="rounded-lg p-1 text-muted hover:bg-surface-hover hover:text-primary"
           >
             <X className="h-5 w-5" />
           </button>
@@ -1211,8 +1240,8 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
 
         <div className="space-y-5 overflow-y-auto p-5">
           {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
               <span>{error}</span>
             </div>
           )}
@@ -1220,14 +1249,14 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
           {/* Add / Update Form */}
           <form
             onSubmit={handleSubmit}
-            className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-4"
+            className="space-y-3 rounded-xl border border-subtle bg-surface-subtle p-4"
           >
-            <div className="text-xs font-semibold text-zinc-200">Add or Update Alias</div>
+            <div className="text-xs font-semibold text-primary">Add or Update Alias</div>
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label
                   htmlFor="alias-ip"
-                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500"
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-secondary"
                 >
                   IPv4 Address *
                 </label>
@@ -1237,14 +1266,14 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
                   value={ip}
                   onChange={(e) => setIp(e.target.value)}
                   placeholder="10.88.0.1"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full rounded-lg border border-subtle bg-input px-3 py-1.5 font-mono text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="alias-name"
-                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500"
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-secondary"
                 >
                   Alias *
                 </label>
@@ -1254,14 +1283,14 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
                   value={alias}
                   onChange={(e) => setAlias(e.target.value)}
                   placeholder="wg-server-gateway"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full rounded-lg border border-subtle bg-input px-3 py-1.5 text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="alias-remark"
-                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500"
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-secondary"
                 >
                   Remark
                 </label>
@@ -1271,7 +1300,7 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
                   value={remark}
                   onChange={(e) => setRemark(e.target.value)}
                   placeholder="Public WireGuard hub"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full rounded-lg border border-subtle bg-input px-3 py-1.5 text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
                 />
               </div>
             </div>
@@ -1285,7 +1314,7 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
                     setAlias("");
                     setRemark("");
                   }}
-                  className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-700"
+                  className="rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
                 >
                   Clear
                 </button>
@@ -1302,20 +1331,20 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
           </form>
 
           {/* Existing Aliases List */}
-          <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950/50">
-            <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-2.5">
-              <span className="text-xs font-semibold text-zinc-300">Configured Aliases</span>
-              <span className="font-mono text-[11px] text-zinc-500">{aliases.length} entries</span>
+          <div className="overflow-hidden rounded-xl border border-subtle bg-surface-subtle/50">
+            <div className="flex items-center justify-between border-b border-subtle px-4 py-2.5">
+              <span className="text-xs font-semibold text-primary">Configured Aliases</span>
+              <span className="font-mono text-[11px] text-muted">{aliases.length} entries</span>
             </div>
 
             {loading ? (
-              <div className="py-10 text-center text-xs text-zinc-500">Loading aliases...</div>
+              <div className="py-10 text-center text-xs text-muted">Loading aliases...</div>
             ) : aliases.length === 0 ? (
-              <div className="py-10 text-center text-xs text-zinc-500">
+              <div className="py-10 text-center text-xs text-muted">
                 No custom IP aliases configured yet.
               </div>
             ) : (
-              <div className="divide-y divide-zinc-800/80">
+              <div className="divide-y divide-subtle">
                 {aliases.map((entry) => (
                   <div
                     key={entry.ip}
@@ -1323,13 +1352,13 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded border border-emerald-500/30 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-400">
+                        <span className="rounded border border-subtle bg-surface px-2 py-0.5 font-mono text-[11px] font-semibold text-primary">
                           {entry.ip}
                         </span>
-                        <span className="font-semibold text-zinc-100">{entry.alias}</span>
+                        <span className="font-semibold text-primary">{entry.alias}</span>
                       </div>
                       {entry.remark && (
-                        <p className="mt-1 truncate text-[11px] text-zinc-400">{entry.remark}</p>
+                        <p className="mt-1 truncate text-[11px] text-secondary">{entry.remark}</p>
                       )}
                     </div>
 
@@ -1341,7 +1370,7 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
                           setAlias(entry.alias);
                           setRemark(entry.remark);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+                        className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
                       >
                         <Edit3 className="h-3 w-3" />
                         Edit
@@ -1360,7 +1389,7 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteIp(null)}
-                            className="rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-700"
+                            className="rounded-lg border border-subtle bg-surface px-2 py-1 text-[11px] text-secondary hover:bg-surface-hover hover:text-primary"
                           >
                             Cancel
                           </button>
@@ -1370,7 +1399,7 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
                           type="button"
                           onClick={() => setConfirmDeleteIp(entry.ip)}
                           aria-label={`Delete alias for ${entry.ip}`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20"
+                          className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface px-2 py-1 text-[11px] font-medium text-muted transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>

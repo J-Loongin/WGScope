@@ -22,7 +22,7 @@ import type {
 import { formatBytes, formatRelativeTime, truncateKey } from "../utils/format.ts";
 import { ProvisioningModal } from "./ProvisioningModal.tsx";
 import { SelectDropdown, type SelectOption } from "./SelectDropdown.tsx";
-import { PeerExpiryBadge, PeerStatusBadge, PskBadge } from "./StatusBadges.tsx";
+import { PeerExpiryBadge, PeerStatusBadge } from "./StatusBadges.tsx";
 
 interface PeersPageProps {
   interfaceConfigured: boolean;
@@ -180,8 +180,8 @@ export function PeersPage({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Peers</h1>
-          <p className="mt-0.5 text-xs text-zinc-400">
+          <h1 className="text-2xl font-semibold tracking-tight text-primary">Peers</h1>
+          <p className="mt-0.5 text-[13px] text-secondary">
             Provision client configurations, inspect live handshakes, and rotate X25519 keys.
           </p>
         </div>
@@ -191,7 +191,7 @@ export function PeersPage({
             type="button"
             onClick={() => void loadPeers(true)}
             disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-2 text-xs font-medium text-secondary shadow-xs transition hover:border-strong hover:bg-surface-hover hover:text-primary disabled:opacity-50 dark:shadow-none"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             Refresh
@@ -202,7 +202,7 @@ export function PeersPage({
             onClick={() => setCreateOpen(true)}
             disabled={!interfaceConfigured}
             title={interfaceConfigured ? "Provision a new WireGuard peer" : "Configure wg0 first"}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Plus className="h-4 w-4" />
             Add Peer
@@ -212,8 +212,8 @@ export function PeersPage({
 
       {!interfaceConfigured && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
-          <div className="flex items-center gap-3 text-xs text-amber-200">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+          <div className="flex items-center gap-3 text-xs text-amber-800 dark:text-amber-200">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span>
               Interface <span className="font-mono font-semibold">wg0</span> must be initialized
               before adding peers.
@@ -222,7 +222,7 @@ export function PeersPage({
           <button
             type="button"
             onClick={onNavigateToInterface}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
           >
             Configure wg0
             <ArrowRight className="h-3.5 w-3.5" />
@@ -231,26 +231,26 @@ export function PeersPage({
       )}
 
       {error && (
-        <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+        <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
           <span>{error}</span>
         </div>
       )}
 
       {/* Search + Status Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3">
-        <div className="relative min-w-[240px] flex-1 max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-subtle bg-surface p-3 shadow-xs dark:shadow-none">
+        <div className="relative min-w-[240px] max-w-md flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search alias, tunnel IP, or remark..."
-            className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-2 pl-9 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+            className="w-full rounded-lg border border-subtle bg-input py-2 pl-9 pr-3 text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
           />
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-1">
+        <div className="flex items-center gap-1 rounded-lg border border-subtle bg-surface-subtle p-1">
           {STATUS_TABS.map((tab) => {
             const active = statusFilter === tab.value;
             return (
@@ -260,8 +260,8 @@ export function PeersPage({
                 onClick={() => setStatusFilter(tab.value)}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
                   active
-                    ? "bg-zinc-800 text-zinc-100 shadow-sm"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    ? "bg-surface text-primary shadow-xs ring-1 ring-subtle"
+                    : "text-muted hover:text-primary"
                 }`}
               >
                 {tab.label}
@@ -273,13 +273,13 @@ export function PeersPage({
 
       {/* Peers List */}
       {loading ? (
-        <div className="flex h-48 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900/50 text-xs text-zinc-400">
+        <div className="flex h-48 items-center justify-center rounded-xl border border-subtle bg-surface text-xs text-secondary">
           Loading peers...
         </div>
       ) : peers.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-900/40 px-6 py-12 text-center">
-          <p className="text-sm font-medium text-zinc-300">No peers found</p>
-          <p className="mt-1 text-xs text-zinc-500">
+        <div className="rounded-xl border border-dashed border-subtle bg-surface px-6 py-12 text-center">
+          <p className="text-sm font-medium text-primary">No peers found</p>
+          <p className="mt-1 text-xs text-muted">
             {searchQuery || statusFilter !== "all"
               ? "Try clearing your search filter or status tab."
               : "Create your first WireGuard peer to generate a one-time config and QR code."}
@@ -290,36 +290,42 @@ export function PeersPage({
           {peers.map((peer) => (
             <div
               key={peer.id}
-              className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 transition hover:border-zinc-700/80"
+              className="rounded-xl border border-subtle bg-surface p-5 shadow-xs transition hover:border-strong dark:shadow-none"
             >
               <div className="flex flex-wrap items-start justify-between gap-4">
-                {/* Primary Identity: Alias + Tunnel IP */}
+                {/* Primary Identity: Alias + Tunnel IP + High-Signal Status */}
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="text-base font-semibold tracking-tight text-zinc-100">
+                    <span className="text-[15px] font-semibold tracking-tight text-primary">
                       {peer.alias}
                     </span>
-                    <span className="rounded-md border border-emerald-500/30 bg-zinc-950 px-2.5 py-0.5 font-mono text-xs font-semibold text-emerald-400">
+                    <span className="rounded-md border border-subtle bg-surface-subtle px-2 py-0.5 font-mono text-xs font-medium text-primary">
                       {peer.tunnel_ip}
                     </span>
                     <PeerStatusBadge peer={peer} />
                     <PeerExpiryBadge peer={peer} />
-                    <PskBadge active={peer.has_preshared_key} />
                   </div>
 
-                  {peer.remark && <p className="text-xs text-zinc-400">{peer.remark}</p>}
+                  {peer.remark && <p className="text-xs text-secondary">{peer.remark}</p>}
 
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 font-mono text-[11px] text-zinc-500">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[11px] text-muted">
                     <span title={peer.public_key}>pub: {truncateKey(peer.public_key, 8)}</span>
+                    <span>·</span>
                     <span>allowed: {peer.client_allowed_ips}</span>
+                    <span>·</span>
                     <span>keepalive: {peer.persistent_keepalive}s</span>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1">
+                      <KeyRound className="h-3 w-3" />
+                      {peer.has_preshared_key ? "PSK" : "no-psk"}
+                    </span>
                   </div>
                 </div>
 
-                {/* Controls: Enabled Switch + Action Buttons */}
-                <div className="flex items-center gap-2">
-                  <div className="mr-2 flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5">
-                    <span className="text-[11px] font-medium text-zinc-400">
+                {/* Controls: Enabled Switch + Calm Unified Action Buttons */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="mr-1 flex items-center gap-2 rounded-lg border border-subtle bg-surface-subtle px-2.5 py-1.5">
+                    <span className="text-[11px] font-medium text-secondary">
                       {peer.enabled ? "Enabled" : "Disabled"}
                     </span>
                     <button
@@ -330,7 +336,7 @@ export function PeersPage({
                       disabled={togglingId === peer.id}
                       onClick={() => void handleToggleEnabled(peer)}
                       className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
-                        peer.enabled ? "bg-emerald-500" : "bg-zinc-700"
+                        peer.enabled ? "bg-emerald-600" : "bg-strong"
                       }`}
                     >
                       <span
@@ -345,7 +351,7 @@ export function PeersPage({
                     type="button"
                     onClick={() => onViewFlows(peer)}
                     title={`View traffic flows for ${peer.alias}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-300 transition hover:bg-cyan-500/20"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-secondary transition hover:border-strong hover:bg-surface-hover hover:text-primary"
                   >
                     <Activity className="h-3.5 w-3.5" />
                     Flows
@@ -355,7 +361,7 @@ export function PeersPage({
                     type="button"
                     onClick={() => setEditingPeer(peer)}
                     title="Edit peer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-secondary transition hover:border-strong hover:bg-surface-hover hover:text-primary"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
                     Edit
@@ -365,7 +371,7 @@ export function PeersPage({
                     type="button"
                     onClick={() => setRotatingPeer(peer)}
                     title="Rotate X25519 keys"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-300 transition hover:bg-amber-500/20"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-secondary transition hover:border-strong hover:bg-surface-hover hover:text-primary"
                   >
                     <RotateCw className="h-3.5 w-3.5" />
                     Rotate Keys
@@ -375,48 +381,53 @@ export function PeersPage({
                     type="button"
                     onClick={() => setDeletingPeer(peer)}
                     title="Delete peer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
+                    aria-label={`Delete ${peer.alias}`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-muted transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
 
-              {/* Runtime Telemetry Bar */}
-              <div className="mt-3 grid grid-cols-2 gap-3 border-t border-zinc-800/80 pt-3 text-xs sm:grid-cols-4">
+              {/* Recessed Telemetry Strip */}
+              <div className="mt-4 grid grid-cols-2 gap-3 rounded-lg border border-subtle/80 bg-surface-subtle/60 px-4 py-3 text-xs sm:grid-cols-4">
                 <div>
-                  <span className="block text-[10px] uppercase tracking-wider text-zinc-500">
+                  <span className="block text-[10px] font-medium uppercase tracking-wider text-muted">
                     Last Handshake
                   </span>
-                  <span className="font-mono text-zinc-300">
+                  <span className="mt-0.5 block font-mono text-primary">
                     {formatRelativeTime(peer.runtime.last_handshake_at)}
                   </span>
                 </div>
                 <div>
-                  <span className="block text-[10px] uppercase tracking-wider text-zinc-500">
+                  <span className="block text-[10px] font-medium uppercase tracking-wider text-muted">
                     Live Endpoint
                   </span>
-                  <span className="font-mono text-zinc-300">{peer.runtime.endpoint ?? "—"}</span>
+                  <span className="mt-0.5 block truncate font-mono text-primary">
+                    {peer.runtime.endpoint ?? "—"}
+                  </span>
                 </div>
                 <div>
-                  <span className="block text-[10px] uppercase tracking-wider text-zinc-500">
+                  <span className="block text-[10px] font-medium uppercase tracking-wider text-muted">
                     Lifetime RX
                   </span>
-                  <span className="font-mono font-semibold text-emerald-400">
-                    ↓ {formatBytes(peer.lifetime_rx_bytes)}
+                  <span className="mt-0.5 block font-mono font-medium text-primary">
+                    <span className="mr-1 text-emerald-600 dark:text-emerald-400">↓</span>
+                    {formatBytes(peer.lifetime_rx_bytes)}
                   </span>
-                  <span className="block font-mono text-[10px] text-zinc-500">
+                  <span className="block font-mono text-[10px] text-muted">
                     Session: {formatBytes(peer.runtime.rx_bytes)}
                   </span>
                 </div>
                 <div>
-                  <span className="block text-[10px] uppercase tracking-wider text-zinc-500">
+                  <span className="block text-[10px] font-medium uppercase tracking-wider text-muted">
                     Lifetime TX
                   </span>
-                  <span className="font-mono font-semibold text-cyan-400">
-                    ↑ {formatBytes(peer.lifetime_tx_bytes)}
+                  <span className="mt-0.5 block font-mono font-medium text-primary">
+                    <span className="mr-1 text-sky-600 dark:text-sky-400">↑</span>
+                    {formatBytes(peer.lifetime_tx_bytes)}
                   </span>
-                  <span className="block font-mono text-[10px] text-zinc-500">
+                  <span className="block font-mono text-[10px] text-muted">
                     Session: {formatBytes(peer.runtime.tx_bytes)}
                   </span>
                 </div>
@@ -551,15 +562,15 @@ function CreatePeerModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg overflow-visible rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
-          <h3 className="text-base font-semibold text-zinc-100">Create WireGuard Peer</h3>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
+      <div className="w-full max-w-lg overflow-visible rounded-xl border border-strong bg-surface shadow-2xl">
+        <div className="flex items-center justify-between border-b border-subtle px-5 py-4">
+          <h3 className="text-base font-semibold text-primary">Create WireGuard Peer</h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close create peer modal"
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="rounded-lg p-1 text-muted hover:bg-surface-hover hover:text-primary"
           >
             <X className="h-5 w-5" />
           </button>
@@ -567,8 +578,8 @@ function CreatePeerModal({
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
           {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
               <span>{error}</span>
             </div>
           )}
@@ -576,7 +587,7 @@ function CreatePeerModal({
           <div>
             <label
               htmlFor="create-alias"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
             >
               Alias *
             </label>
@@ -586,14 +597,14 @@ function CreatePeerModal({
               value={alias}
               onChange={(e) => setAlias(e.target.value)}
               placeholder="alice-macbook"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
             />
           </div>
 
           <div>
             <label
               htmlFor="create-remark"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
             >
               Remark (Optional)
             </label>
@@ -603,7 +614,7 @@ function CreatePeerModal({
               value={remark}
               onChange={(e) => setRemark(e.target.value)}
               placeholder="Alice work laptop"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
             />
           </div>
 
@@ -611,7 +622,7 @@ function CreatePeerModal({
             <div>
               <label
                 htmlFor="create-tunnel-ip"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Tunnel IP Override
               </label>
@@ -621,14 +632,14 @@ function CreatePeerModal({
                 value={tunnelIp}
                 onChange={(e) => setTunnelIp(e.target.value)}
                 placeholder="Auto-allocate /32"
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
 
             <div>
               <label
                 htmlFor="create-keepalive"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Persistent Keepalive (s)
               </label>
@@ -639,7 +650,7 @@ function CreatePeerModal({
                 max={65535}
                 value={keepalive}
                 onChange={(e) => setKeepalive(e.target.value)}
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
           </div>
@@ -647,7 +658,7 @@ function CreatePeerModal({
           <div>
             <label
               htmlFor="create-allowed-ips"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
             >
               Client AllowedIPs
             </label>
@@ -657,7 +668,7 @@ function CreatePeerModal({
               value={clientAllowedIps}
               onChange={(e) => setClientAllowedIps(e.target.value)}
               placeholder="Leave blank for wg0 subnet (e.g. 0.0.0.0/0 for full tunnel)"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
             />
           </div>
 
@@ -665,7 +676,7 @@ function CreatePeerModal({
             <div>
               <label
                 htmlFor="create-expiry"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Expiration
               </label>
@@ -681,7 +692,7 @@ function CreatePeerModal({
               <div>
                 <label
                   htmlFor="create-custom-expiry"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
                 >
                   Expires At (Local)
                 </label>
@@ -690,19 +701,19 @@ function CreatePeerModal({
                   type="datetime-local"
                   value={customExpiry}
                   onChange={(e) => setCustomExpiry(e.target.value)}
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                  className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-xs text-primary focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
                 />
               </div>
             )}
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-4 py-3">
+          <div className="flex items-center justify-between rounded-lg border border-subtle bg-surface-subtle px-4 py-3">
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                <KeyRound className="h-3.5 w-3.5 text-cyan-400" />
+              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+                <KeyRound className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                 Enable Preshared Key (PSK)
               </div>
-              <p className="mt-0.5 text-[11px] text-zinc-400">
+              <p className="mt-0.5 text-[11px] text-secondary">
                 Adds post-quantum symmetric PSK layer to this peer tunnel.
               </p>
             </div>
@@ -712,7 +723,7 @@ function CreatePeerModal({
               aria-checked={enablePsk}
               onClick={() => setEnablePsk((v) => !v)}
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                enablePsk ? "bg-cyan-500" : "bg-zinc-700"
+                enablePsk ? "bg-emerald-600" : "bg-strong"
               }`}
             >
               <span
@@ -723,11 +734,11 @@ function CreatePeerModal({
             </button>
           </div>
 
-          <div className="flex justify-end gap-2.5 border-t border-zinc-800 pt-4">
+          <div className="flex justify-end gap-2.5 border-t border-subtle pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+              className="rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
             >
               Cancel
             </button>
@@ -818,18 +829,18 @@ function EditPeerModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg overflow-visible rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
+      <div className="w-full max-w-lg overflow-visible rounded-xl border border-strong bg-surface shadow-2xl">
+        <div className="flex items-center justify-between border-b border-subtle px-5 py-4">
           <div>
-            <h3 className="text-base font-semibold text-zinc-100">Edit Peer</h3>
-            <p className="font-mono text-xs text-emerald-400">{peer.tunnel_ip}</p>
+            <h3 className="text-base font-semibold text-primary">Edit Peer</h3>
+            <p className="font-mono text-xs text-secondary">{peer.tunnel_ip}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close edit peer modal"
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="rounded-lg p-1 text-muted hover:bg-surface-hover hover:text-primary"
           >
             <X className="h-5 w-5" />
           </button>
@@ -837,8 +848,8 @@ function EditPeerModal({
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
           {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
               <span>{error}</span>
             </div>
           )}
@@ -846,7 +857,7 @@ function EditPeerModal({
           <div>
             <label
               htmlFor="edit-alias"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
             >
               Alias
             </label>
@@ -855,14 +866,14 @@ function EditPeerModal({
               type="text"
               value={alias}
               onChange={(e) => setAlias(e.target.value)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
             />
           </div>
 
           <div>
             <label
               htmlFor="edit-remark"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
             >
               Remark
             </label>
@@ -871,7 +882,7 @@ function EditPeerModal({
               type="text"
               value={remark}
               onChange={(e) => setRemark(e.target.value)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
             />
           </div>
 
@@ -879,7 +890,7 @@ function EditPeerModal({
             <div>
               <label
                 htmlFor="edit-allowed-ips"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Client AllowedIPs
               </label>
@@ -888,14 +899,14 @@ function EditPeerModal({
                 type="text"
                 value={clientAllowedIps}
                 onChange={(e) => setClientAllowedIps(e.target.value)}
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
 
             <div>
               <label
                 htmlFor="edit-keepalive"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Persistent Keepalive (s)
               </label>
@@ -906,7 +917,7 @@ function EditPeerModal({
                 max={65535}
                 value={keepalive}
                 onChange={(e) => setKeepalive(e.target.value)}
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
           </div>
@@ -915,7 +926,7 @@ function EditPeerModal({
             <div>
               <label
                 htmlFor="edit-expiry"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Expiration
               </label>
@@ -931,7 +942,7 @@ function EditPeerModal({
               <div>
                 <label
                   htmlFor="edit-custom-expiry"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
                 >
                   Expires At (Local)
                 </label>
@@ -940,17 +951,17 @@ function EditPeerModal({
                   type="datetime-local"
                   value={customExpiry}
                   onChange={(e) => setCustomExpiry(e.target.value)}
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                  className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-xs text-primary focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
                 />
               </div>
             )}
           </div>
 
-          <div className="flex justify-end gap-2.5 border-t border-zinc-800 pt-4">
+          <div className="flex justify-end gap-2.5 border-t border-subtle pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+              className="rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
             >
               Cancel
             </button>
@@ -997,23 +1008,23 @@ function RotateKeysModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-        <div className="border-b border-zinc-800 px-5 py-4">
-          <h3 className="text-base font-semibold text-zinc-100">Rotate Peer Keys</h3>
-          <p className="mt-0.5 text-xs text-zinc-400">
-            <span className="font-semibold text-zinc-200">{peer.alias}</span> (
-            <span className="font-mono text-emerald-400">{peer.tunnel_ip}</span>)
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
+      <div className="w-full max-w-md overflow-hidden rounded-xl border border-strong bg-surface shadow-2xl">
+        <div className="border-b border-subtle px-5 py-4">
+          <h3 className="text-base font-semibold text-primary">Rotate Peer Keys</h3>
+          <p className="mt-0.5 text-xs text-secondary">
+            <span className="font-semibold text-primary">{peer.alias}</span> (
+            <span className="font-mono text-secondary">{peer.tunnel_ip}</span>)
           </p>
         </div>
 
         <div className="space-y-4 p-5">
           {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
               {error}
             </div>
           )}
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-100">
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-900 dark:text-amber-100">
             This immediately replaces the peer&apos;s X25519 keypair on wg0. The existing client
             configuration will stop working until updated with the newly generated one-time
             configuration.
@@ -1024,7 +1035,7 @@ function RotateKeysModal({
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+              className="rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
             >
               Cancel
             </button>
@@ -1073,23 +1084,23 @@ function DeletePeerModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-        <div className="border-b border-zinc-800 px-5 py-4">
-          <h3 className="text-base font-semibold text-zinc-100">Delete Peer</h3>
-          <p className="mt-0.5 text-xs text-zinc-400">
-            <span className="font-semibold text-zinc-200">{peer.alias}</span> (
-            <span className="font-mono text-emerald-400">{peer.tunnel_ip}</span>)
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
+      <div className="w-full max-w-md overflow-hidden rounded-xl border border-strong bg-surface shadow-2xl">
+        <div className="border-b border-subtle px-5 py-4">
+          <h3 className="text-base font-semibold text-primary">Delete Peer</h3>
+          <p className="mt-0.5 text-xs text-secondary">
+            <span className="font-semibold text-primary">{peer.alias}</span> (
+            <span className="font-mono text-secondary">{peer.tunnel_ip}</span>)
           </p>
         </div>
 
         <div className="space-y-4 p-5">
           {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
               {error}
             </div>
           )}
-          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-100">
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-900 dark:text-rose-100">
             This hot-removes the peer from wg0 and permanently deletes its record from SQLite. Its
             tunnel IP <span className="font-mono font-semibold">{peer.tunnel_ip}</span> will become
             available for reuse.
@@ -1100,7 +1111,7 @@ function DeletePeerModal({
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+              className="rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
             >
               Cancel
             </button>

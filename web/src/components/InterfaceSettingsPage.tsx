@@ -249,7 +249,7 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
 
   if (loading) {
     return (
-      <div className="flex h-64 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900/50 text-sm text-zinc-400">
+      <div className="flex h-64 items-center justify-center rounded-xl border border-subtle bg-surface text-sm text-secondary">
         Loading wg0 interface configuration...
       </div>
     );
@@ -259,10 +259,10 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
+          <h1 className="text-2xl font-semibold tracking-tight text-primary">
             Interface &amp; System Settings
           </h1>
-          <p className="mt-0.5 text-xs text-zinc-400">
+          <p className="mt-0.5 text-[13px] text-secondary">
             Configure wg0 tunnel parameters, nftables client isolation, and operator credentials.
           </p>
         </div>
@@ -276,35 +276,35 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
               ? "Preview redacted wg0.conf"
               : "Configure wg0 first to preview config"
           }
-          className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex items-center gap-2 rounded-lg border border-subtle bg-surface px-3.5 py-2 text-xs font-medium text-secondary shadow-xs transition hover:border-strong hover:bg-surface-hover hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 dark:shadow-none"
         >
-          <FileCode2 className="h-4 w-4 text-cyan-400" />
+          <FileCode2 className="h-4 w-4 text-muted" />
           Preview Redacted wg0.conf
         </button>
       </div>
 
       {error && (
-        <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+        <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
           <span>{error}</span>
         </div>
       )}
 
       {notice && (
-        <div className="flex items-center gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+        <div className="flex items-center gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-700 dark:text-emerald-200">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
           <span>{notice}</span>
         </div>
       )}
 
       {/* Interface Status & Configuration Form */}
-      <div className="rounded-xl border border-zinc-800 bg-zinc-900/70">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-5 py-4">
+      <div className="rounded-xl border border-subtle bg-surface shadow-xs dark:shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle px-5 py-4">
           <div className="flex items-center gap-3">
-            <ServerCog className="h-5 w-5 text-emerald-400" />
+            <ServerCog className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-sm font-semibold text-zinc-100">
+                <span className="font-mono text-sm font-semibold text-primary">
                   {iface?.name ?? "wg0"}
                 </span>
                 {iface && <InterfaceStateBadge state={iface.state} />}
@@ -312,7 +312,7 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                   <IsolationBadge enabled={iface.nft_isolate_clients} active={iface.nft_active} />
                 )}
               </div>
-              <div className="mt-0.5 text-[11px] text-zinc-500">
+              <div className="mt-0.5 text-[11px] text-muted">
                 Last updated: {formatDateTime(iface?.updated_at ?? null)}
               </div>
             </div>
@@ -320,20 +320,20 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
 
           {iface?.public_key && (
             <div className="text-right">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+              <div className="text-[10px] uppercase tracking-wider text-muted">
                 Server Public Key
               </div>
-              <div className="font-mono text-xs text-zinc-300">{iface.public_key}</div>
+              <div className="font-mono text-xs text-secondary">{iface.public_key}</div>
             </div>
           )}
         </div>
 
-        <form onSubmit={handleSaveSettings} className="p-5 space-y-5">
+        <form onSubmit={handleSaveSettings} className="space-y-5 p-5">
           <div className="grid gap-4 md:grid-cols-2">
             <div>
               <label
                 htmlFor="iface-address-cidr"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Tunnel Address CIDR
               </label>
@@ -343,14 +343,14 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 value={addressCidr}
                 onChange={(e) => setAddressCidr(e.target.value)}
                 placeholder="10.88.0.1/24"
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
 
             <div>
               <label
                 htmlFor="iface-listen-port"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Listen Port (UDP)
               </label>
@@ -362,14 +362,14 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 value={listenPort}
                 onChange={(e) => setListenPort(e.target.value)}
                 placeholder="51820"
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
 
             <div>
               <label
                 htmlFor="iface-endpoint"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Public Endpoint (IP or Hostname)
               </label>
@@ -379,14 +379,14 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 value={endpoint}
                 onChange={(e) => setEndpoint(e.target.value)}
                 placeholder="47.122.104.92 or vpn.example.com"
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
 
             <div>
               <label
                 htmlFor="iface-dns"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Client DNS Servers
               </label>
@@ -396,14 +396,14 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 value={dns}
                 onChange={(e) => setDns(e.target.value)}
                 placeholder="1.1.1.1, 8.8.8.8"
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
 
             <div>
               <label
                 htmlFor="iface-mtu"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 MTU
               </label>
@@ -415,17 +415,17 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 value={mtu}
                 onChange={(e) => setMtu(e.target.value)}
                 placeholder="1420"
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
 
-            <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-4 py-3">
+            <div className="flex items-center justify-between rounded-lg border border-subtle bg-surface-subtle px-4 py-3">
               <div className="pr-4">
-                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                  <Shield className="h-3.5 w-3.5 text-cyan-400" />
+                <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+                  <Shield className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                   nftables Client Isolation
                 </div>
-                <p className="mt-0.5 text-[11px] text-zinc-400">
+                <p className="mt-0.5 text-[11px] text-secondary">
                   Drop peer-to-peer lateral traffic inside wg0 while allowing egress.
                 </p>
               </div>
@@ -435,7 +435,7 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 aria-checked={nftIsolateClients}
                 onClick={() => setNftIsolateClients((v) => !v)}
                 className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                  nftIsolateClients ? "bg-cyan-500" : "bg-zinc-700"
+                  nftIsolateClients ? "bg-emerald-600" : "bg-strong"
                 }`}
               >
                 <span
@@ -447,19 +447,19 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-subtle bg-surface-subtle/60 p-4">
             <label className="flex cursor-pointer items-start gap-2.5 text-xs">
               <input
                 type="checkbox"
                 checked={regenerateServerKey}
                 onChange={(e) => setRegenerateServerKey(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-zinc-700 bg-zinc-900 accent-amber-500"
+                className="mt-0.5 h-4 w-4 rounded border-strong bg-input accent-amber-500"
               />
               <div>
-                <span className="font-medium text-zinc-200">
+                <span className="font-medium text-primary">
                   Regenerate server X25519 keypair on Rebuild
                 </span>
-                <p className="mt-0.5 text-[11px] text-amber-400/90">
+                <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-400/90">
                   Warning: Existing peer configs carry the old server public key and will require
                   re-provisioning if regenerated.
                 </p>
@@ -471,9 +471,9 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 <button
                   type="submit"
                   disabled={savingSettings || rebuilding}
-                  className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-semibold text-primary transition hover:border-strong hover:bg-surface-hover disabled:opacity-50"
                 >
-                  <Save className="h-3.5 w-3.5 text-emerald-400" />
+                  <Save className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                   {savingSettings ? "Saving..." : "Save Quick Settings"}
                 </button>
               )}
@@ -497,27 +497,27 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
       </div>
 
       {/* Change Admin Password */}
-      <div className="rounded-xl border border-zinc-800 bg-zinc-900/70">
-        <div className="flex items-center gap-2.5 border-b border-zinc-800 px-5 py-4">
-          <KeyRound className="h-4 w-4 text-emerald-400" />
+      <div className="rounded-xl border border-subtle bg-surface shadow-xs dark:shadow-none">
+        <div className="flex items-center gap-2.5 border-b border-subtle px-5 py-4">
+          <KeyRound className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">Change Admin Password</h2>
-            <p className="text-[11px] text-zinc-400">
+            <h2 className="text-sm font-semibold text-primary">Change Admin Password</h2>
+            <p className="text-[11px] text-secondary">
               Updates Argon2id credentials and revokes all other sessions.
             </p>
           </div>
         </div>
 
-        <form onSubmit={handleChangePassword} className="p-5 space-y-4">
+        <form onSubmit={handleChangePassword} className="space-y-4 p-5">
           {pwError && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
               <span>{pwError}</span>
             </div>
           )}
           {pwSuccess && (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-200">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-700 dark:text-emerald-200">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <span>{pwSuccess}</span>
             </div>
           )}
@@ -526,7 +526,7 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
             <div>
               <label
                 htmlFor="pw-current"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Current Password
               </label>
@@ -536,14 +536,14 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 autoComplete="current-password"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
 
             <div>
               <label
                 htmlFor="pw-new"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 New Password
               </label>
@@ -554,14 +554,14 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="Min 8 characters"
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
 
             <div>
               <label
                 htmlFor="pw-confirm"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Confirm New Password
               </label>
@@ -571,7 +571,7 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 autoComplete="new-password"
                 value={confirmNewPassword}
                 onChange={(e) => setConfirmNewPassword(e.target.value)}
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
               />
             </div>
           </div>
@@ -580,7 +580,7 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
             <button
               type="submit"
               disabled={pwSubmitting}
-              className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-semibold text-primary transition hover:border-strong hover:bg-surface-hover disabled:opacity-50"
             >
               {pwSubmitting ? "Updating..." : "Update Password"}
             </button>
@@ -590,16 +590,16 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
 
       {/* Redacted wg0.conf Preview Modal */}
       {previewOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-strong bg-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-subtle px-5 py-4">
               <div className="flex items-center gap-2.5">
-                <FileCode2 className="h-5 w-5 text-cyan-400" />
+                <FileCode2 className="h-5 w-5 text-muted" />
                 <div>
-                  <h3 className="text-sm font-semibold text-zinc-100">
+                  <h3 className="text-sm font-semibold text-primary">
                     Redacted Server Configuration
                   </h3>
-                  <p className="font-mono text-[11px] text-zinc-400">
+                  <p className="font-mono text-[11px] text-secondary">
                     /etc/wireguard/wg0.conf (server private key redacted)
                   </p>
                 </div>
@@ -609,11 +609,11 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                   <button
                     type="button"
                     onClick={() => void handleCopyPreview()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
                   >
                     {copiedPreview ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                         Copied
                       </>
                     ) : (
@@ -628,7 +628,7 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                   type="button"
                   onClick={() => setPreviewOpen(false)}
                   aria-label="Close config preview"
-                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                  className="rounded-lg p-1.5 text-muted hover:bg-surface-hover hover:text-primary"
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -637,17 +637,17 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
 
             <div className="overflow-y-auto p-5">
               {previewLoading && (
-                <div className="py-10 text-center text-xs text-zinc-400">
+                <div className="py-10 text-center text-xs text-secondary">
                   Loading redacted wg0.conf...
                 </div>
               )}
               {previewError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200">
+                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-700 dark:text-rose-200">
                   {previewError}
                 </div>
               )}
               {previewContent && (
-                <pre className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-zinc-200">
+                <pre className="overflow-x-auto rounded-xl border border-subtle bg-surface-subtle p-4 font-mono text-xs leading-relaxed text-primary">
                   {previewContent}
                 </pre>
               )}

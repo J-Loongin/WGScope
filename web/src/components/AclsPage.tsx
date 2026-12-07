@@ -47,15 +47,15 @@ function formatAclProtoPort(proto: AclProtocol, dstPort: number | null): string 
 
 function aclProtoBadgeClass(proto: AclProtocol): string {
   if (proto === "tcp") {
-    return "border-cyan-500/30 bg-cyan-500/10 text-cyan-300";
+    return "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300";
   }
   if (proto === "udp") {
-    return "border-violet-500/30 bg-violet-500/10 text-violet-300";
+    return "border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300";
   }
   if (proto === "icmp") {
-    return "border-amber-500/30 bg-amber-500/10 text-amber-300";
+    return "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300";
   }
-  return "border-zinc-700 bg-zinc-800/80 text-zinc-300";
+  return "border-subtle bg-surface-subtle text-secondary";
 }
 
 function parseDstPort(
@@ -154,10 +154,10 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Access Control</h1>
-          <p className="mt-0.5 text-xs text-zinc-400">
+          <h1 className="text-2xl font-semibold tracking-tight text-primary">Access Control</h1>
+          <p className="mt-0.5 text-[13px] text-secondary">
             Peer-to-peer whitelist rules enforced via nftables{" "}
-            <span className="font-mono text-zinc-300">allowed_peer_pairs</span> set.
+            <span className="font-mono text-primary">allowed_peer_pairs</span> and L4 port sets.
           </p>
         </div>
 
@@ -166,7 +166,7 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
             type="button"
             onClick={() => void loadData(true)}
             disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-2 text-xs font-medium text-secondary shadow-xs transition hover:border-strong hover:bg-surface-hover hover:text-primary disabled:opacity-50 dark:shadow-none"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             Refresh
@@ -175,7 +175,7 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-500"
           >
             <Plus className="h-4 w-4" />
             Add ACL Rule
@@ -185,45 +185,39 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
 
       {/* Status Header */}
       {aclData && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-800 bg-zinc-900/70 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-subtle bg-surface px-5 py-4 shadow-xs dark:shadow-none">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-zinc-400">nftables Client Isolation:</span>
+              <span className="text-xs font-medium text-secondary">nftables Client Isolation:</span>
               {aclData.nft_isolate_clients ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                   Enabled
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
-                  <ShieldOff className="h-3.5 w-3.5 text-amber-400" />
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                  <ShieldOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
                   Disabled
                 </span>
               )}
             </div>
 
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
-                aclData.nft_active
-                  ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-300"
-                  : "border-zinc-700 bg-zinc-800/80 text-zinc-400"
-              }`}
-            >
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 font-mono text-[11px] font-medium text-secondary">
               nft_active: {aclData.nft_active ? "true" : "false"}
             </span>
 
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
                 aclData.ip_forward_enabled
-                  ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-                  : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                  ? "border-subtle bg-surface-subtle text-secondary"
+                  : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300"
               }`}
             >
               ip_forward: {aclData.ip_forward_enabled ? "1" : "0"}
             </span>
           </div>
 
-          <span className="font-mono text-xs text-zinc-400">
+          <span className="font-mono text-xs text-secondary">
             {items.length} {items.length === 1 ? "rule" : "rules"} (
             {items.filter((r) => r.active_in_firewall).length} active)
           </span>
@@ -232,14 +226,14 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
 
       {/* Warning Banners */}
       {showIpForwardWarning && (
-        <div className="flex items-start gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-200">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+        <div className="flex items-start gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-800 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
-            <p className="font-semibold text-amber-100">
+            <p className="font-semibold text-amber-900 dark:text-amber-100">
               IPv4 forwarding is disabled on the host (
               <span className="font-mono">ip_forward=0</span>)
             </p>
-            <p className="mt-1 text-amber-200/85">
+            <p className="mt-1 opacity-90">
               Enabled ACL rules exist, but Linux will drop forwarded packets between WireGuard peers
               until <span className="font-mono font-semibold">net.ipv4.ip_forward=1</span> is
               enabled on the server.
@@ -249,14 +243,14 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
       )}
 
       {showIsolationOffWarning && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-4 text-xs text-cyan-200">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-800 dark:text-amber-200">
           <div className="flex items-start gap-3">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <div>
-              <p className="font-semibold text-cyan-100">
+              <p className="font-semibold text-amber-900 dark:text-amber-100">
                 Default client isolation is currently Disabled
               </p>
-              <p className="mt-1 text-cyan-200/85">
+              <p className="mt-1 opacity-90">
                 Peers can already reach each other directly because{" "}
                 <span className="font-mono">nft_isolate_clients</span> is off. Enable client
                 isolation on the Interface page to enforce this whitelist.
@@ -266,7 +260,7 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
           <button
             type="button"
             onClick={onNavigateToInterface}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/30"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-semibold text-primary transition hover:border-strong hover:bg-surface-hover"
           >
             Interface Settings
             <ArrowRight className="h-3.5 w-3.5" />
@@ -275,32 +269,32 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
       )}
 
       {error && (
-        <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+        <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
           <span>{error}</span>
         </div>
       )}
 
       {/* ACL Table */}
-      <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/70">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-            <ShieldCheck className="h-4 w-4 text-emerald-400" />
+      <div className="overflow-hidden rounded-xl border border-subtle bg-surface shadow-xs dark:shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-subtle px-5 py-3.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+            <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
             <span>Peer Whitelist Rules</span>
           </div>
-          <span className="text-[11px] text-zinc-500">
+          <span className="text-[11px] text-muted">
             Rules only enforce when isolation is enabled &amp; both peers are enabled
           </span>
         </div>
 
         {loading ? (
-          <div className="flex h-48 items-center justify-center text-xs text-zinc-400">
+          <div className="flex h-48 items-center justify-center text-xs text-secondary">
             Loading access control rules...
           </div>
         ) : items.length === 0 ? (
           <div className="px-5 py-12 text-center">
-            <p className="text-sm font-medium text-zinc-300">No peer ACL rules configured</p>
-            <p className="mt-1 text-xs text-zinc-500">
+            <p className="text-sm font-medium text-primary">No peer ACL rules configured</p>
+            <p className="mt-1 text-xs text-muted">
               When client isolation is active, peers are blocked from talking to each other unless
               explicitly whitelisted here.
             </p>
@@ -309,7 +303,7 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-zinc-800 bg-zinc-950/60 text-[11px] uppercase tracking-wider text-zinc-500">
+                <tr className="border-b border-subtle bg-surface-subtle text-[11px] uppercase tracking-wider text-muted">
                   <th className="px-4 py-3 font-medium">Source ↔/→ Destination</th>
                   <th className="px-4 py-3 font-medium">Protocol / Port</th>
                   <th className="px-4 py-3 font-medium">Direction</th>
@@ -319,37 +313,32 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
                   <th className="px-4 py-3 text-right font-medium">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/80">
+              <tbody className="divide-y divide-subtle">
                 {items.map((acl) => (
-                  <tr key={acl.id} className="hover:bg-zinc-900/90">
+                  <tr key={acl.id} className="transition hover:bg-surface-hover">
                     <td className="px-4 py-3.5">
                       <div className="flex flex-wrap items-center gap-2.5">
                         <div>
-                          <div className="font-semibold text-zinc-100">{acl.src_alias}</div>
-                          <div className="font-mono text-[11px] text-cyan-400">
+                          <div className="font-semibold text-primary">{acl.src_alias}</div>
+                          <div className="font-mono text-[11px] text-secondary">
                             {acl.src_tunnel_ip}
                           </div>
                         </div>
 
-                        {acl.bidirectional ? (
-                          <span
-                            title="Bidirectional"
-                            className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                          >
+                        <span
+                          title={acl.bidirectional ? "Bidirectional" : "One-way"}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-subtle bg-surface-subtle text-secondary"
+                        >
+                          {acl.bidirectional ? (
                             <ArrowLeftRight className="h-3.5 w-3.5" />
-                          </span>
-                        ) : (
-                          <span
-                            title="One-way"
-                            className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-cyan-500/30 bg-cyan-500/10 text-cyan-300"
-                          >
+                          ) : (
                             <ArrowRight className="h-3.5 w-3.5" />
-                          </span>
-                        )}
+                          )}
+                        </span>
 
                         <div>
-                          <div className="font-semibold text-zinc-100">{acl.dst_alias}</div>
-                          <div className="font-mono text-[11px] text-emerald-400">
+                          <div className="font-semibold text-primary">{acl.dst_alias}</div>
+                          <div className="font-mono text-[11px] text-secondary">
                             {acl.dst_tunnel_ip}
                           </div>
                         </div>
@@ -358,34 +347,36 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
 
                     <td className="whitespace-nowrap px-4 py-3.5">
                       <span
-                        className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${aclProtoBadgeClass(acl.proto)}`}
+                        className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${aclProtoBadgeClass(acl.proto)}`}
                       >
                         {formatAclProtoPort(acl.proto, acl.dst_port)}
                       </span>
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-3.5">
-                      {acl.bidirectional ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-                          <ArrowLeftRight className="h-3 w-3" />
-                          Bidirectional
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-medium text-cyan-300">
-                          <ArrowRight className="h-3 w-3" />
-                          One-way
-                        </span>
-                      )}
+                      <span className="inline-flex items-center gap-1 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 text-[11px] font-medium text-secondary">
+                        {acl.bidirectional ? (
+                          <>
+                            <ArrowLeftRight className="h-3 w-3" />
+                            Bidirectional
+                          </>
+                        ) : (
+                          <>
+                            <ArrowRight className="h-3 w-3" />
+                            One-way
+                          </>
+                        )}
+                      </span>
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-3.5">
                       {acl.active_in_firewall ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-                          <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
                           Active in nftables
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-800/80 px-2.5 py-0.5 text-[11px] font-medium text-zinc-400">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 text-[11px] font-medium text-muted">
                           Inactive
                         </span>
                       )}
@@ -400,7 +391,7 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
                         disabled={togglingId === acl.id}
                         onClick={() => void handleToggleEnabled(acl)}
                         className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
-                          acl.enabled ? "bg-emerald-500" : "bg-zinc-700"
+                          acl.enabled ? "bg-emerald-600" : "bg-strong"
                         }`}
                       >
                         <span
@@ -411,7 +402,7 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
                       </button>
                     </td>
 
-                    <td className="max-w-[220px] truncate px-4 py-3.5 text-zinc-400">
+                    <td className="max-w-[220px] truncate px-4 py-3.5 text-secondary">
                       <span title={acl.remark}>{acl.remark || "—"}</span>
                     </td>
 
@@ -421,7 +412,7 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
                           type="button"
                           onClick={() => setEditingAcl(acl)}
                           title="Edit ACL rule"
-                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800/80 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+                          className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-secondary transition hover:border-strong hover:bg-surface-hover hover:text-primary"
                         >
                           <Edit3 className="h-3 w-3" />
                           Edit
@@ -430,7 +421,8 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
                           type="button"
                           onClick={() => setDeletingAcl(acl)}
                           title="Delete ACL rule"
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20"
+                          aria-label={`Delete ACL ${acl.src_alias} to ${acl.dst_alias}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-muted transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -602,15 +594,15 @@ function CreateAclModal({
   const showPortInput = proto === "tcp" || proto === "udp";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg overflow-visible rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
-          <h3 className="text-base font-semibold text-zinc-100">Create Peer ACL Rule</h3>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
+      <div className="w-full max-w-lg overflow-visible rounded-xl border border-strong bg-surface shadow-2xl">
+        <div className="flex items-center justify-between border-b border-subtle px-5 py-4">
+          <h3 className="text-base font-semibold text-primary">Create Peer ACL Rule</h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close create ACL modal"
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="rounded-lg p-1 text-muted hover:bg-surface-hover hover:text-primary"
           >
             <X className="h-5 w-5" />
           </button>
@@ -618,14 +610,14 @@ function CreateAclModal({
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
           {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
               <span>{error}</span>
             </div>
           )}
 
           {peers.length < 2 && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-200">
               At least two peers are required to create a peer-to-peer ACL rule.
             </div>
           )}
@@ -633,7 +625,7 @@ function CreateAclModal({
           <div>
             <label
               htmlFor="acl-src-peer"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
             >
               Source Peer *
             </label>
@@ -651,7 +643,7 @@ function CreateAclModal({
           <div>
             <label
               htmlFor="acl-dst-peer"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
             >
               Destination Peer *
             </label>
@@ -672,7 +664,7 @@ function CreateAclModal({
             <div>
               <label
                 htmlFor="acl-proto"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Protocol
               </label>
@@ -688,7 +680,7 @@ function CreateAclModal({
               <div>
                 <label
                   htmlFor="acl-dst-port"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
                 >
                   Destination Port (Optional)
                 </label>
@@ -700,7 +692,7 @@ function CreateAclModal({
                   value={dstPort}
                   onChange={(e) => handlePortChange(e.target.value)}
                   placeholder="All ports (*)"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
                 />
               </div>
             )}
@@ -708,7 +700,7 @@ function CreateAclModal({
 
           {showPortInput && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-zinc-500">Presets:</span>
+              <span className="mr-1 text-[11px] text-muted">Presets:</span>
               {PORT_PRESETS.map((preset) => {
                 const active = dstPort.trim() === String(preset.port);
                 return (
@@ -718,8 +710,8 @@ function CreateAclModal({
                     onClick={() => handlePresetClick(preset.port)}
                     className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
                       active
-                        ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-200"
-                        : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "border-subtle bg-surface-subtle text-secondary hover:border-strong hover:text-primary"
                     }`}
                   >
                     {preset.label}
@@ -730,7 +722,7 @@ function CreateAclModal({
                 <button
                   type="button"
                   onClick={() => setDstPort("")}
-                  className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200"
+                  className="rounded-md border border-subtle bg-surface px-2 py-0.5 text-[11px] text-secondary hover:text-primary"
                 >
                   All ports
                 </button>
@@ -738,13 +730,13 @@ function CreateAclModal({
             </div>
           )}
 
-          <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-4 py-3">
+          <div className="flex items-center justify-between rounded-lg border border-subtle bg-surface-subtle px-4 py-3">
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-400" />
+              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+                <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                 Bidirectional Access
               </div>
-              <p className="mt-0.5 text-[11px] text-zinc-400">
+              <p className="mt-0.5 text-[11px] text-secondary">
                 Allow traffic in both directions (Source ↔ Destination).
               </p>
             </div>
@@ -757,7 +749,7 @@ function CreateAclModal({
                 setBidirectional((v) => !v);
               }}
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                bidirectional ? "bg-emerald-500" : "bg-zinc-700"
+                bidirectional ? "bg-emerald-600" : "bg-strong"
               }`}
             >
               <span
@@ -771,7 +763,7 @@ function CreateAclModal({
           <div>
             <label
               htmlFor="acl-remark"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
             >
               Remark (Optional)
             </label>
@@ -781,15 +773,15 @@ function CreateAclModal({
               value={remark}
               onChange={(e) => setRemark(e.target.value)}
               placeholder="Allow Alice SSH to jump host"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none"
+              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
             />
           </div>
 
-          <div className="flex justify-end gap-2.5 border-t border-zinc-800 pt-4">
+          <div className="flex justify-end gap-2.5 border-t border-subtle pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+              className="rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
             >
               Cancel
             </button>
@@ -864,12 +856,12 @@ function EditAclModal({
   const showPortInput = proto === "tcp" || proto === "udp";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg overflow-visible rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
+      <div className="w-full max-w-lg overflow-visible rounded-xl border border-strong bg-surface shadow-2xl">
+        <div className="flex items-center justify-between border-b border-subtle px-5 py-4">
           <div>
-            <h3 className="text-base font-semibold text-zinc-100">Edit ACL Rule</h3>
-            <p className="mt-0.5 font-mono text-xs text-zinc-400">
+            <h3 className="text-base font-semibold text-primary">Edit ACL Rule</h3>
+            <p className="mt-0.5 font-mono text-xs text-secondary">
               {acl.src_alias} ({acl.src_tunnel_ip}) → {acl.dst_alias} ({acl.dst_tunnel_ip})
             </p>
           </div>
@@ -877,7 +869,7 @@ function EditAclModal({
             type="button"
             onClick={onClose}
             aria-label="Close edit ACL modal"
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="rounded-lg p-1 text-muted hover:bg-surface-hover hover:text-primary"
           >
             <X className="h-5 w-5" />
           </button>
@@ -885,8 +877,8 @@ function EditAclModal({
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
           {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
               <span>{error}</span>
             </div>
           )}
@@ -895,7 +887,7 @@ function EditAclModal({
             <div>
               <label
                 htmlFor="edit-acl-proto"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
               >
                 Protocol
               </label>
@@ -911,7 +903,7 @@ function EditAclModal({
               <div>
                 <label
                   htmlFor="edit-acl-dst-port"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
                 >
                   Destination Port (Optional)
                 </label>
@@ -923,7 +915,7 @@ function EditAclModal({
                   value={dstPort}
                   onChange={(e) => setDstPort(e.target.value)}
                   placeholder="All ports (*)"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
                 />
               </div>
             )}
@@ -931,7 +923,7 @@ function EditAclModal({
 
           {showPortInput && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-zinc-500">Presets:</span>
+              <span className="mr-1 text-[11px] text-muted">Presets:</span>
               {PORT_PRESETS.map((preset) => {
                 const active = dstPort.trim() === String(preset.port);
                 return (
@@ -941,8 +933,8 @@ function EditAclModal({
                     onClick={() => setDstPort(String(preset.port))}
                     className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
                       active
-                        ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-200"
-                        : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "border-subtle bg-surface-subtle text-secondary hover:border-strong hover:text-primary"
                     }`}
                   >
                     {preset.label}
@@ -953,7 +945,7 @@ function EditAclModal({
                 <button
                   type="button"
                   onClick={() => setDstPort("")}
-                  className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200"
+                  className="rounded-md border border-subtle bg-surface px-2 py-0.5 text-[11px] text-secondary hover:text-primary"
                 >
                   All ports
                 </button>
@@ -961,13 +953,13 @@ function EditAclModal({
             </div>
           )}
 
-          <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-4 py-3">
+          <div className="flex items-center justify-between rounded-lg border border-subtle bg-surface-subtle px-4 py-3">
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-400" />
+              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+                <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                 Bidirectional Access
               </div>
-              <p className="mt-0.5 text-[11px] text-zinc-400">
+              <p className="mt-0.5 text-[11px] text-secondary">
                 Allow traffic in both directions (Source ↔ Destination).
               </p>
             </div>
@@ -977,7 +969,7 @@ function EditAclModal({
               aria-checked={bidirectional}
               onClick={() => setBidirectional((v) => !v)}
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                bidirectional ? "bg-emerald-500" : "bg-zinc-700"
+                bidirectional ? "bg-emerald-600" : "bg-strong"
               }`}
             >
               <span
@@ -991,7 +983,7 @@ function EditAclModal({
           <div>
             <label
               htmlFor="edit-acl-remark"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-zinc-400"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
             >
               Remark
             </label>
@@ -1000,15 +992,15 @@ function EditAclModal({
               type="text"
               value={remark}
               onChange={(e) => setRemark(e.target.value)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
+              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary focus:border-emerald-500/60 focus:outline-none"
             />
           </div>
 
-          <div className="flex justify-end gap-2.5 border-t border-zinc-800 pt-4">
+          <div className="flex justify-end gap-2.5 border-t border-subtle pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+              className="rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
             >
               Cancel
             </button>
@@ -1055,24 +1047,24 @@ function DeleteAclModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-        <div className="border-b border-zinc-800 px-5 py-4">
-          <h3 className="text-base font-semibold text-zinc-100">Delete ACL Rule</h3>
-          <p className="mt-0.5 text-xs text-zinc-400">
-            <span className="font-semibold text-zinc-200">{acl.src_alias}</span>{" "}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
+      <div className="w-full max-w-md overflow-hidden rounded-xl border border-strong bg-surface shadow-2xl">
+        <div className="border-b border-subtle px-5 py-4">
+          <h3 className="text-base font-semibold text-primary">Delete ACL Rule</h3>
+          <p className="mt-0.5 text-xs text-secondary">
+            <span className="font-semibold text-primary">{acl.src_alias}</span>{" "}
             {acl.bidirectional ? "↔" : "→"}{" "}
-            <span className="font-semibold text-zinc-200">{acl.dst_alias}</span>
+            <span className="font-semibold text-primary">{acl.dst_alias}</span>
           </p>
         </div>
 
         <div className="space-y-4 p-5">
           {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
               {error}
             </div>
           )}
-          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-100">
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-900 dark:text-rose-100">
             This immediately removes the peer pair from the{" "}
             <span className="font-mono font-semibold">allowed_peer_pairs</span> nftables set and
             deletes the rule from SQLite.
@@ -1083,7 +1075,7 @@ function DeleteAclModal({
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+              className="rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
             >
               Cancel
             </button>

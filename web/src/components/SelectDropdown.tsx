@@ -116,32 +116,32 @@ export function SelectDropdown({
         onKeyDown={handleKeyDown}
         className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition ${
           open
-            ? "border-emerald-500/60 bg-zinc-950 ring-1 ring-emerald-500/20"
-            : "border-zinc-800 bg-zinc-950 hover:border-zinc-700"
+            ? "border-emerald-500/60 bg-input ring-1 ring-emerald-500/20"
+            : "border-subtle bg-input hover:border-strong"
         } ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"} focus:border-emerald-500/60 focus:outline-none`}
       >
         <span className="flex min-w-0 items-center gap-2">
           {selected ? (
             <>
-              <span className="truncate font-medium text-zinc-100">{selected.label}</span>
+              <span className="truncate font-medium text-primary">{selected.label}</span>
               {selected.sublabel && (
-                <span className="shrink-0 font-mono text-xs text-zinc-400">
+                <span className="shrink-0 font-mono text-xs text-secondary">
                   {selected.sublabel}
                 </span>
               )}
               {selected.badge && (
-                <span className="shrink-0 rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                <span className="shrink-0 rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-secondary">
                   {selected.badge}
                 </span>
               )}
             </>
           ) : (
-            <span className="truncate text-zinc-500">{placeholder}</span>
+            <span className="truncate text-muted">{placeholder}</span>
           )}
         </span>
         <ChevronDown
-          className={`h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-150 ${
-            open ? "rotate-180 text-emerald-400" : ""
+          className={`h-4 w-4 shrink-0 text-muted transition-transform duration-150 ${
+            open ? "rotate-180 text-emerald-600 dark:text-emerald-400" : ""
           }`}
         />
       </button>
@@ -149,10 +149,10 @@ export function SelectDropdown({
       {open && (
         <div
           role="listbox"
-          className="absolute left-0 right-0 top-full z-50 mt-1.5 max-h-60 overflow-y-auto rounded-lg border border-zinc-700/90 bg-zinc-900 p-1 shadow-2xl"
+          className="absolute left-0 right-0 top-full z-50 mt-1.5 max-h-60 overflow-y-auto rounded-lg border border-strong bg-surface p-1 shadow-xl"
         >
           {options.length === 0 ? (
-            <div className="px-3 py-2.5 text-center text-xs text-zinc-500">{emptyText}</div>
+            <div className="px-3 py-2.5 text-center text-xs text-muted">{emptyText}</div>
           ) : (
             options.map((opt, idx) => {
               const isSelected = opt.value === value;
@@ -176,26 +176,28 @@ export function SelectDropdown({
                     opt.disabled
                       ? "cursor-not-allowed opacity-45"
                       : isSelected
-                        ? "bg-emerald-500/15 text-emerald-200"
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                         : isHighlighted
-                          ? "bg-zinc-800 text-zinc-100"
-                          : "text-zinc-200 hover:bg-zinc-800/80"
+                          ? "bg-surface-hover text-primary"
+                          : "text-primary hover:bg-surface-hover"
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="truncate font-medium">{opt.label}</span>
                     {opt.sublabel && (
-                      <span className="shrink-0 font-mono text-xs text-zinc-400">
+                      <span className="shrink-0 font-mono text-xs text-secondary">
                         {opt.sublabel}
                       </span>
                     )}
                     {opt.badge && (
-                      <span className="shrink-0 rounded border border-zinc-700 bg-zinc-800/90 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
+                      <span className="shrink-0 rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-secondary">
                         {opt.badge}
                       </span>
                     )}
                   </span>
-                  {isSelected && <Check className="h-4 w-4 shrink-0 text-emerald-400" />}
+                  {isSelected && (
+                    <Check className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  )}
                 </button>
               );
             })

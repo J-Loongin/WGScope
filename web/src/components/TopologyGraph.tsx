@@ -1,6 +1,7 @@
 import { Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { FlowRange, FlowTopologyResponse, TopologyEdge, TopologyNode } from "../api/types.ts";
+import { useTheme } from "../hooks/useTheme.tsx";
 import { formatBytes } from "../utils/format.ts";
 
 interface TopologyGraphProps {
@@ -30,6 +31,126 @@ interface PositionedEdge {
   hasReverse: boolean;
 }
 
+interface GraphPalette {
+  dotGrid: string;
+  glowInner: string;
+  glowMid: string;
+  glowOuter: string;
+  peerRing: string;
+  externalRing: string;
+  centerPlaceholderFill: string;
+  centerPlaceholderStroke: string;
+  arrowDefault: string;
+  arrowActive: string;
+  arrowDim: string;
+  edgeDefault: string;
+  edgeActive: string;
+  edgeDim: string;
+  pulseDefault: string;
+  pulseActive: string;
+  pillFill: string;
+  pillStroke: string;
+  pillText: string;
+  pillActiveFill: string;
+  pillActiveStroke: string;
+  pillActiveText: string;
+  hubOuterFill: string;
+  hubOuterStroke: string;
+  hubFill: string;
+  hubStroke: string;
+  hubText: string;
+  extFill: string;
+  extStroke: string;
+  extDot: string;
+  labelFill: string;
+  labelStroke: string;
+  labelSelectedStroke: string;
+  labelAlias: string;
+  labelIp: string;
+  selectionRing: string;
+  hoverRing: string;
+}
+
+const DARK_PALETTE: GraphPalette = {
+  dotGrid: "#27272a",
+  glowInner: "rgba(16, 185, 129, 0.08)",
+  glowMid: "rgba(6, 182, 212, 0.03)",
+  glowOuter: "rgba(9, 9, 11, 0)",
+  peerRing: "#27272a",
+  externalRing: "#1f2937",
+  centerPlaceholderFill: "#18181b",
+  centerPlaceholderStroke: "#27272a",
+  arrowDefault: "#38bdf8",
+  arrowActive: "#34d399",
+  arrowDim: "#3f3f46",
+  edgeDefault: "#0284c7",
+  edgeActive: "#10b981",
+  edgeDim: "#27272a",
+  pulseDefault: "#38bdf8",
+  pulseActive: "#6ee7b7",
+  pillFill: "rgba(9, 9, 11, 0.92)",
+  pillStroke: "#27272a",
+  pillText: "#d4d4d8",
+  pillActiveFill: "#062c22",
+  pillActiveStroke: "#10b981",
+  pillActiveText: "#6ee7b7",
+  hubOuterFill: "rgba(6, 182, 212, 0.12)",
+  hubOuterStroke: "rgba(34, 211, 238, 0.35)",
+  hubFill: "#082f49",
+  hubStroke: "#22d3ee",
+  hubText: "#a5f3fc",
+  extFill: "#1e1b4b",
+  extStroke: "#818cf8",
+  extDot: "#a5b4fc",
+  labelFill: "rgba(19, 19, 22, 0.9)",
+  labelStroke: "#27272a",
+  labelSelectedStroke: "rgba(52, 211, 153, 0.55)",
+  labelAlias: "#f4f4f5",
+  labelIp: "#a1a1aa",
+  selectionRing: "#34d399",
+  hoverRing: "#38bdf8",
+};
+
+const LIGHT_PALETTE: GraphPalette = {
+  dotGrid: "#cbd5e1",
+  glowInner: "rgba(16, 185, 129, 0.06)",
+  glowMid: "rgba(2, 132, 199, 0.025)",
+  glowOuter: "rgba(248, 250, 252, 0)",
+  peerRing: "#cbd5e1",
+  externalRing: "#e2e8f0",
+  centerPlaceholderFill: "#f1f5f9",
+  centerPlaceholderStroke: "#cbd5e1",
+  arrowDefault: "#0284c7",
+  arrowActive: "#059669",
+  arrowDim: "#cbd5e1",
+  edgeDefault: "#0284c7",
+  edgeActive: "#059669",
+  edgeDim: "#cbd5e1",
+  pulseDefault: "#38bdf8",
+  pulseActive: "#10b981",
+  pillFill: "rgba(255, 255, 255, 0.96)",
+  pillStroke: "#cbd5e1",
+  pillText: "#0f172a",
+  pillActiveFill: "#ecfdf5",
+  pillActiveStroke: "#059669",
+  pillActiveText: "#065f46",
+  hubOuterFill: "rgba(2, 132, 199, 0.1)",
+  hubOuterStroke: "rgba(2, 132, 199, 0.35)",
+  hubFill: "#e0f2fe",
+  hubStroke: "#0284c7",
+  hubText: "#0369a1",
+  extFill: "#eef2ff",
+  extStroke: "#6366f1",
+  extDot: "#6366f1",
+  labelFill: "rgba(255, 255, 255, 0.95)",
+  labelStroke: "#cbd5e1",
+  labelSelectedStroke: "rgba(5, 150, 105, 0.65)",
+  labelAlias: "#0f172a",
+  labelIp: "#475569",
+  selectionRing: "#059669",
+  hoverRing: "#0284c7",
+};
+
 const SVG_WIDTH = 920;
 const SVG_HEIGHT = 500;
 const CENTER_X = 460;
@@ -51,38 +172,58 @@ function getNodeRadius(role: TopologyNode["role"]): number {
   return 14;
 }
 
-function getPeerColors(node: TopologyNode): {
+function getPeerColors(
+  node: TopologyNode,
+  isDark: boolean,
+): {
   fill: string;
   stroke: string;
+  dot: string;
   ring: string;
-  textClass: string;
-  statusLabel: string;
 } {
   if (!node.enabled) {
-    return {
-      fill: "#272013",
-      stroke: "#f59e0b",
-      ring: "rgba(245, 158, 11, 0.28)",
-      textClass: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-      statusLabel: "Disabled",
-    };
+    return isDark
+      ? {
+          fill: "#272013",
+          stroke: "#f59e0b",
+          dot: "#fbbf24",
+          ring: "rgba(245, 158, 11, 0.25)",
+        }
+      : {
+          fill: "#fef3c7",
+          stroke: "#d97706",
+          dot: "#d97706",
+          ring: "rgba(217, 119, 6, 0.14)",
+        };
   }
   if (node.online) {
-    return {
-      fill: "#062c22",
-      stroke: "#10b981",
-      ring: "rgba(16, 185, 129, 0.35)",
-      textClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-      statusLabel: "Online",
-    };
+    return isDark
+      ? {
+          fill: "#062c22",
+          stroke: "#10b981",
+          dot: "#34d399",
+          ring: "rgba(16, 185, 129, 0.3)",
+        }
+      : {
+          fill: "#ecfdf5",
+          stroke: "#059669",
+          dot: "#059669",
+          ring: "rgba(5, 150, 105, 0.14)",
+        };
   }
-  return {
-    fill: "#18181b",
-    stroke: "#71717a",
-    ring: "rgba(113, 113, 122, 0.2)",
-    textClass: "border-zinc-700 bg-zinc-800/80 text-zinc-300",
-    statusLabel: "Offline",
-  };
+  return isDark
+    ? {
+        fill: "#18181b",
+        stroke: "#71717a",
+        dot: "#71717a",
+        ring: "rgba(113, 113, 122, 0.18)",
+      }
+    : {
+        fill: "#f1f5f9",
+        stroke: "#94a3b8",
+        dot: "#94a3b8",
+        ring: "rgba(148, 163, 184, 0.18)",
+      };
 }
 
 function layoutNodes(nodes: TopologyNode[]): {
@@ -235,6 +376,10 @@ export function TopologyGraph({
   onSelectIp,
   onSelectEdge,
 }: TopologyGraphProps) {
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
+  const palette = isDark ? DARK_PALETTE : LIGHT_PALETTE;
+
   const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
   const [hoveredNodeIp, setHoveredNodeIp] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -347,56 +492,56 @@ export function TopologyGraph({
     : null;
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5">
+    <div className="rounded-xl border border-subtle bg-surface p-5 shadow-xs dark:shadow-none">
       {/* Top Bar */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">Traffic Topology ({range})</h2>
-          <p className="mt-0.5 text-[11px] text-zinc-400">
+          <h2 className="text-sm font-semibold text-primary">Traffic Topology ({range})</h2>
+          <p className="mt-0.5 text-[11px] text-secondary">
             Hub-and-spoke flow map. Click any node or traffic pill to inspect details; drag canvas
             to pan.
           </p>
         </div>
 
         {/* Legend */}
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-400">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-secondary">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full border border-cyan-400 bg-cyan-500/30" />
+            <span className="h-2.5 w-2.5 rounded-full border border-sky-500 bg-sky-500/20" />
             wg0 Hub
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full border border-emerald-400 bg-emerald-500/30 shadow-[0_0_6px_rgba(16,185,129,0.7)]" />
+            <span className="h-2.5 w-2.5 rounded-full border border-emerald-500 bg-emerald-500/20" />
             Online Peer
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full border border-zinc-500 bg-zinc-700" />
+            <span className="h-2.5 w-2.5 rounded-full border border-strong bg-surface-subtle" />
             Offline
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full border border-amber-400 bg-amber-500/25" />
+            <span className="h-2.5 w-2.5 rounded-full border border-amber-500 bg-amber-500/20" />
             Disabled
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm border border-violet-400 bg-violet-500/25" />
+            <span className="h-2.5 w-2.5 rounded-sm border border-indigo-500 bg-indigo-500/20" />
             External / LAN
           </span>
         </div>
       </div>
 
       {loading && nodes.length === 0 ? (
-        <div className="flex min-h-[400px] items-center justify-center text-xs text-zinc-500">
+        <div className="flex min-h-[400px] items-center justify-center text-xs text-muted">
           Building traffic topology...
         </div>
       ) : nodes.length === 0 ? (
-        <div className="flex min-h-[400px] items-center justify-center rounded-lg border border-dashed border-zinc-800 bg-zinc-950/50 text-xs text-zinc-500">
+        <div className="flex min-h-[400px] items-center justify-center rounded-lg border border-dashed border-subtle bg-surface-subtle text-xs text-muted">
           No topology nodes or flow edges observed in this time window.
         </div>
       ) : (
-        <div className="relative overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-950/90">
+        <div className="relative overflow-hidden rounded-xl border border-subtle bg-surface-subtle">
           <svg
             ref={svgRef}
             viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            className={`h-auto min-h-[400px] max-h-[600px] w-full select-none ${
+            className={`h-auto max-h-[600px] min-h-[400px] w-full select-none ${
               dragging ? "cursor-grabbing" : "cursor-grab"
             }`}
             role="img"
@@ -444,13 +589,19 @@ export function TopologyGraph({
           >
             <defs>
               <pattern id="wgscope-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-                <circle cx="12" cy="12" r="1" fill="#27272a" opacity="0.65" />
+                <circle
+                  cx="12"
+                  cy="12"
+                  r="1"
+                  fill={palette.dotGrid}
+                  opacity={isDark ? 0.65 : 0.75}
+                />
               </pattern>
 
               <radialGradient id="wgscope-bg-glow" cx="50%" cy="50%" r="55%">
-                <stop offset="0%" stopColor="rgba(16, 185, 129, 0.08)" />
-                <stop offset="55%" stopColor="rgba(6, 182, 212, 0.03)" />
-                <stop offset="100%" stopColor="rgba(9, 9, 11, 0)" />
+                <stop offset="0%" stopColor={palette.glowInner} />
+                <stop offset="55%" stopColor={palette.glowMid} />
+                <stop offset="100%" stopColor={palette.glowOuter} />
               </radialGradient>
 
               <filter id="wgscope-emerald-glow" x="-40%" y="-40%" width="180%" height="180%">
@@ -471,7 +622,7 @@ export function TopologyGraph({
                 markerUnits="userSpaceOnUse"
                 orient="auto-start-reverse"
               >
-                <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#38bdf8" opacity="0.9" />
+                <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill={palette.arrowDefault} opacity="0.9" />
               </marker>
               <marker
                 id="arrow-active"
@@ -483,7 +634,7 @@ export function TopologyGraph({
                 markerUnits="userSpaceOnUse"
                 orient="auto-start-reverse"
               >
-                <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34d399" />
+                <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill={palette.arrowActive} />
               </marker>
               <marker
                 id="arrow-dim"
@@ -495,7 +646,7 @@ export function TopologyGraph({
                 markerUnits="userSpaceOnUse"
                 orient="auto-start-reverse"
               >
-                <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#3f3f46" />
+                <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill={palette.arrowDim} />
               </marker>
             </defs>
 
@@ -527,7 +678,7 @@ export function TopologyGraph({
                   cy={CENTER_Y}
                   r={PEER_RADIUS}
                   fill="none"
-                  stroke="#27272a"
+                  stroke={palette.peerRing}
                   strokeWidth={1}
                   strokeDasharray="4 6"
                   pointerEvents="none"
@@ -541,7 +692,7 @@ export function TopologyGraph({
                   rx={EXTERNAL_RX}
                   ry={EXTERNAL_RY}
                   fill="none"
-                  stroke="#1f2937"
+                  stroke={palette.externalRing}
                   strokeWidth={1}
                   strokeDasharray="3 7"
                   pointerEvents="none"
@@ -553,8 +704,8 @@ export function TopologyGraph({
                   cx={CENTER_X}
                   cy={CENTER_Y}
                   r={6}
-                  fill="#18181b"
-                  stroke="#27272a"
+                  fill={palette.centerPlaceholderFill}
+                  stroke={palette.centerPlaceholderStroke}
                   strokeWidth={1.5}
                   pointerEvents="none"
                 />
@@ -577,7 +728,11 @@ export function TopologyGraph({
                         : false;
 
                 const highlighted = isEdgeHovered || isEdgeSelected || isConnectedToFocus;
-                const baseStroke = highlighted ? "#10b981" : isDimmed ? "#27272a" : "#0284c7";
+                const baseStroke = highlighted
+                  ? palette.edgeActive
+                  : isDimmed
+                    ? palette.edgeDim
+                    : palette.edgeDefault;
                 const markerId = highlighted
                   ? "url(#arrow-active)"
                   : isDimmed
@@ -604,7 +759,7 @@ export function TopologyGraph({
                       fill="none"
                       stroke={baseStroke}
                       strokeWidth={highlighted ? item.strokeWidth + 0.6 : item.strokeWidth}
-                      strokeOpacity={isDimmed ? 0.3 : highlighted ? 0.95 : 0.6}
+                      strokeOpacity={isDimmed ? 0.35 : highlighted ? 0.95 : 0.6}
                       strokeLinecap="round"
                       markerEnd={markerId}
                     />
@@ -614,11 +769,11 @@ export function TopologyGraph({
                       <path
                         d={item.d}
                         fill="none"
-                        stroke={highlighted ? "#6ee7b7" : "#38bdf8"}
+                        stroke={highlighted ? palette.pulseActive : palette.pulseDefault}
                         strokeWidth={Math.max(1.2, Math.min(2.2, item.strokeWidth * 0.52))}
                         strokeDasharray="5 11"
                         strokeLinecap="round"
-                        opacity={highlighted ? 0.95 : 0.68}
+                        opacity={highlighted ? 0.95 : 0.65}
                         pointerEvents="none"
                       >
                         <animate
@@ -651,7 +806,7 @@ export function TopologyGraph({
                       <g
                         transform={`translate(${item.midX.toFixed(1)}, ${item.midY.toFixed(1)})`}
                         className="cursor-pointer"
-                        opacity={isDimmed ? 0.28 : 1}
+                        opacity={isDimmed ? 0.3 : 1}
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -665,16 +820,15 @@ export function TopologyGraph({
                           width={pillWidth}
                           height={19}
                           rx={9.5}
-                          fill={highlighted ? "#062c22" : "rgba(9, 9, 11, 0.92)"}
-                          stroke={highlighted ? "#10b981" : "#27272a"}
+                          fill={highlighted ? palette.pillActiveFill : palette.pillFill}
+                          stroke={highlighted ? palette.pillActiveStroke : palette.pillStroke}
                           strokeWidth={1}
                         />
                         <text
                           y={3.2}
                           textAnchor="middle"
-                          className={`font-mono text-[9.5px] font-medium ${
-                            highlighted ? "fill-emerald-300" : "fill-zinc-300"
-                          }`}
+                          fill={highlighted ? palette.pillActiveText : palette.pillText}
+                          className="font-mono text-[9.5px] font-medium"
                         >
                           {pillLabel}
                         </text>
@@ -698,7 +852,7 @@ export function TopologyGraph({
                     !isNodeOnActiveEdge &&
                     !isHovered);
 
-                const peerColors = getPeerColors(node);
+                const peerColors = getPeerColors(node, isDark);
                 const placeAbove = node.role !== "hub" && y < CENTER_Y - 25;
                 const cardHeight = 28;
                 const rectY = placeAbove ? -(radius + 12 + cardHeight) : radius + 12;
@@ -726,7 +880,7 @@ export function TopologyGraph({
                       <circle
                         r={radius + 7}
                         fill="none"
-                        stroke={isSelected ? "#34d399" : "#38bdf8"}
+                        stroke={isSelected ? palette.selectionRing : palette.hoverRing}
                         strokeWidth={1.5}
                         strokeDasharray={isSelected ? undefined : "3 3"}
                         opacity={0.9}
@@ -737,21 +891,22 @@ export function TopologyGraph({
                       <>
                         <circle
                           r={radius + 5}
-                          fill="rgba(6, 182, 212, 0.12)"
-                          stroke="rgba(34, 211, 238, 0.35)"
+                          fill={palette.hubOuterFill}
+                          stroke={palette.hubOuterStroke}
                           strokeWidth={1}
                         />
                         <circle
                           r={radius}
-                          fill="#082f49"
-                          stroke="#22d3ee"
+                          fill={palette.hubFill}
+                          stroke={palette.hubStroke}
                           strokeWidth={2.2}
-                          filter="url(#wgscope-emerald-glow)"
+                          filter={isDark ? "url(#wgscope-emerald-glow)" : undefined}
                         />
                         <text
                           y={4}
                           textAnchor="middle"
-                          className="fill-cyan-200 font-mono text-[11px] font-bold"
+                          fill={palette.hubText}
+                          className="font-mono text-[11px] font-bold"
                         >
                           wg0
                         </text>
@@ -764,7 +919,7 @@ export function TopologyGraph({
                           <circle
                             r={radius + 4}
                             fill={peerColors.ring}
-                            filter="url(#wgscope-emerald-glow)"
+                            filter={isDark ? "url(#wgscope-emerald-glow)" : undefined}
                           />
                         )}
                         <circle
@@ -773,10 +928,7 @@ export function TopologyGraph({
                           stroke={peerColors.stroke}
                           strokeWidth={2}
                         />
-                        <circle
-                          r={4}
-                          fill={!node.enabled ? "#fbbf24" : node.online ? "#34d399" : "#71717a"}
-                        />
+                        <circle r={4} fill={peerColors.dot} />
                       </>
                     )}
 
@@ -788,11 +940,11 @@ export function TopologyGraph({
                           width={radius * 2}
                           height={radius * 2}
                           rx={5}
-                          fill="#1e1b4b"
-                          stroke="#8b5cf6"
+                          fill={palette.extFill}
+                          stroke={palette.extStroke}
                           strokeWidth={1.8}
                         />
-                        <circle r={3.5} fill="#a78bfa" />
+                        <circle r={3.5} fill={palette.extDot} />
                       </>
                     )}
 
@@ -804,21 +956,23 @@ export function TopologyGraph({
                         width={cardWidth}
                         height={cardHeight}
                         rx={6}
-                        fill="rgba(9, 9, 11, 0.88)"
-                        stroke={isSelected ? "rgba(52, 211, 153, 0.45)" : "#27272a"}
+                        fill={palette.labelFill}
+                        stroke={isSelected ? palette.labelSelectedStroke : palette.labelStroke}
                         strokeWidth={1}
                       />
                       <text
                         y={rectY + 11.5}
                         textAnchor="middle"
-                        className="fill-zinc-100 text-[10.5px] font-semibold"
+                        fill={palette.labelAlias}
+                        className="text-[10.5px] font-semibold"
                       >
                         {displayAlias}
                       </text>
                       <text
                         y={rectY + 22.5}
                         textAnchor="middle"
-                        className="fill-zinc-400 font-mono text-[9.5px]"
+                        fill={palette.labelIp}
+                        className="font-mono text-[9.5px]"
                       >
                         {node.ip}
                       </text>
@@ -830,18 +984,18 @@ export function TopologyGraph({
           </svg>
 
           {/* Compact Zoom / Pan Controls */}
-          <div className="absolute right-3 bottom-3 z-10 flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/90 p-1 shadow-lg backdrop-blur">
+          <div className="absolute right-3 bottom-3 z-10 flex items-center gap-1 rounded-lg border border-strong bg-surface/95 p-1 shadow-lg backdrop-blur">
             <button
               type="button"
               onClick={() => setZoom((z) => clampZoom(z - 0.2))}
               disabled={zoom <= MIN_ZOOM}
               title="Zoom out"
               aria-label="Zoom out"
-              className="rounded p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40"
+              className="rounded p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary disabled:opacity-40"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
-            <span className="min-w-[38px] text-center font-mono text-[10px] text-zinc-400">
+            <span className="min-w-[38px] text-center font-mono text-[10px] text-secondary">
               {Math.round(zoom * 100)}%
             </span>
             <button
@@ -850,7 +1004,7 @@ export function TopologyGraph({
               disabled={zoom >= MAX_ZOOM}
               title="Zoom in"
               aria-label="Zoom in"
-              className="rounded p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40"
+              className="rounded p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary disabled:opacity-40"
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
@@ -860,7 +1014,7 @@ export function TopologyGraph({
               disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
               title="Reset view"
               aria-label="Reset view"
-              className="rounded p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40"
+              className="rounded p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary disabled:opacity-40"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
@@ -869,7 +1023,7 @@ export function TopologyGraph({
           {/* Edge Hover Tooltip */}
           {hoveredEdgeObj && tooltipPos && (
             <div
-              className="pointer-events-none absolute z-20 w-64 rounded-lg border border-zinc-700 bg-zinc-950/95 p-3 text-[11px] shadow-2xl backdrop-blur"
+              className="pointer-events-none absolute z-20 w-64 rounded-lg border border-strong bg-surface/95 p-3 text-[11px] shadow-2xl backdrop-blur"
               style={{
                 left:
                   tooltipPos.x > SVG_WIDTH * 0.62
@@ -889,46 +1043,46 @@ export function TopologyGraph({
                     : undefined,
               }}
             >
-              <div className="mb-1.5 border-b border-zinc-800 pb-1.5">
-                <div className="truncate font-semibold text-zinc-100">
+              <div className="mb-1.5 border-b border-subtle pb-1.5">
+                <div className="truncate font-semibold text-primary">
                   {hoveredEdgeObj.edge.src_alias || hoveredEdgeObj.edge.src_ip} →{" "}
                   {hoveredEdgeObj.edge.dst_alias || hoveredEdgeObj.edge.dst_ip}
                 </div>
-                <div className="font-mono text-[10px] text-zinc-400">
+                <div className="font-mono text-[10px] text-secondary">
                   {hoveredEdgeObj.edge.src_ip} → {hoveredEdgeObj.edge.dst_ip}
                 </div>
               </div>
 
               <div className="space-y-1 font-mono">
                 <div className="flex justify-between">
-                  <span className="text-cyan-400">Sent</span>
-                  <span className="text-zinc-100">
+                  <span className="text-sky-600 dark:text-sky-400">Sent</span>
+                  <span className="text-primary">
                     {formatBytes(hoveredEdgeObj.edge.bytes_sent)}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-emerald-400">Recv</span>
-                  <span className="text-zinc-100">
+                  <span className="text-emerald-600 dark:text-emerald-400">Recv</span>
+                  <span className="text-primary">
                     {formatBytes(hoveredEdgeObj.edge.bytes_recv)}
                   </span>
                 </div>
-                <div className="flex justify-between border-t border-zinc-800/80 pt-1">
-                  <span className="text-zinc-400">
+                <div className="flex justify-between border-t border-subtle pt-1">
+                  <span className="text-muted">
                     Total ({hoveredEdgeObj.edge.flow_count}{" "}
                     {hoveredEdgeObj.edge.flow_count === 1 ? "flow" : "flows"})
                   </span>
-                  <span className="font-semibold text-zinc-100">
+                  <span className="font-semibold text-primary">
                     {formatBytes(hoveredEdgeObj.edge.total_bytes)}
                   </span>
                 </div>
               </div>
 
               {hoveredEdgeObj.edge.protocols.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1 border-t border-zinc-800/80 pt-1.5">
+                <div className="mt-2 flex flex-wrap gap-1 border-t border-subtle pt-1.5">
                   {hoveredEdgeObj.edge.protocols.map((proto) => (
                     <span
                       key={proto}
-                      className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300"
+                      className="rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-secondary"
                     >
                       {proto}
                     </span>
