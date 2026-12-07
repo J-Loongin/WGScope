@@ -12,7 +12,8 @@ use tower::ServiceExt;
 
 use wgscoped::{
     build_router, db,
-    firewall::{FirewallDriver, mock::MockFirewall},
+    firewall::{FirewallDriver, RawFirewallDropEvent, mock::MockFirewall},
+    firewall_drops,
     flow::{FlowCollector, RawFlowDelta, aggregator::flush_deltas_to_db, mock::MockFlowCollector},
     state::AppState,
     wg::{PeerRuntimeStats, mock::MockWireGuardDriver},
@@ -20,6 +21,7 @@ use wgscoped::{
 
 struct TestHarness {
     app: Router,
+    state: AppState,
     pool: SqlitePool,
     wg: Arc<MockWireGuardDriver>,
     fw: Arc<MockFirewall>,
@@ -43,9 +45,10 @@ async fn setup_test_app() -> TestHarness {
         flow_flush_interval_secs: 10,
         peer_expiry_check_secs: 30,
     };
-    let app = build_router(state);
+    let app = build_router(state.clone());
     TestHarness {
         app,
+        state,
         pool,
         wg,
         fw,
@@ -1734,4 +1737,495 @@ async fn phase3_flows_topology_endpoint() {
     assert_eq!(edges[1]["src_ip"], "10.88.0.2");
     assert_eq!(edges[1]["dst_ip"], "1.1.1.1");
     assert_eq!(edges[1]["protocols"], json!(["UDP:53"]));
+}
+
+#[tokio::test]
+async fn phase4_peer_groups_and_group_acls_expand_dynamically() {
+    let t = setup_test_app().await;
+    let (_, headers, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    let cookie = extract_cookie(&headers);
+
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/interface/rebuild",
+        Some(&cookie),
+        Some(json!({
+            "address_cidr": "10.88.0.1/24",
+            "listen_port": 51820,
+            "endpoint": "198.51.100.10",
+            "nft_isolate_clients": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let create_peer = |alias: &str| {
+        let app = t.app.clone();
+        let ck = cookie.clone();
+        let name = alias.to_string();
+        async move {
+            let (code, _, body) = send(
+                &app,
+                Method::POST,
+                "/api/v1/peers",
+                Some(&ck),
+                Some(json!({ "alias": name })),
+            )
+            .await;
+            assert_eq!(code, StatusCode::CREATED);
+            body["peer"]["id"].as_str().unwrap().to_string()
+        }
+    };
+
+    let alice_id = create_peer("alice").await;
+    let bob_id = create_peer("bob").await;
+    let db_id = create_peer("pg-prod").await;
+
+    // Create groups: devs (alice, bob), databases (pg-prod)
+    let (st, _, devs_grp) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/groups",
+        Some(&cookie),
+        Some(json!({
+            "name": "devs",
+            "description": "Engineering laptops",
+            "member_peer_ids": [&alice_id, &bob_id]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let devs_id = devs_grp["id"].as_str().unwrap().to_string();
+    assert_eq!(devs_grp["member_count"], 2);
+
+    let (st, _, dbs_grp) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/groups",
+        Some(&cookie),
+        Some(json!({
+            "name": "databases",
+            "member_peer_ids": [&db_id]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let dbs_id = dbs_grp["id"].as_str().unwrap().to_string();
+
+    // Filter peers by group_id
+    let (st, _, filtered_peers) = send(
+        &t.app,
+        Method::GET,
+        &format!("/api/v1/peers?group_id={devs_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(filtered_peers["items"].as_array().unwrap().len(), 2);
+
+    // Group-to-group ACL: devs -> databases TCP:5432 one-way
+    let (st, _, g2g_acl) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_type": "group",
+            "src_id": &devs_id,
+            "dst_type": "group",
+            "dst_id": &dbs_id,
+            "proto": "tcp",
+            "dst_port": 5432,
+            "bidirectional": false,
+            "remark": "Devs access Postgres"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(g2g_acl["expanded_pair_count"], 2);
+    assert_eq!(g2g_acl["active_in_firewall"], true);
+
+    // Intra-group mesh ACL: devs -> devs ICMP bidirectional
+    let (st, _, intra_acl) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_type": "group",
+            "src_id": &devs_id,
+            "dst_type": "group",
+            "dst_id": &devs_id,
+            "proto": "icmp",
+            "bidirectional": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(intra_acl["expanded_pair_count"], 2);
+
+    let policy = t.fw.policy();
+    assert!(
+        policy
+            .tcp_port_rules
+            .contains(&("10.88.0.2".into(), "10.88.0.4".into(), 5432))
+    );
+    assert!(
+        policy
+            .tcp_port_rules
+            .contains(&("10.88.0.3".into(), "10.88.0.4".into(), 5432))
+    );
+    assert!(
+        policy
+            .icmp_pairs
+            .contains(&("10.88.0.2".into(), "10.88.0.3".into()))
+    );
+    assert!(
+        !policy
+            .icmp_pairs
+            .contains(&("10.88.0.2".into(), "10.88.0.2".into()))
+    );
+
+    // Disabling bob removes bob's expanded rules from nftables
+    let (st, _, _) = send(
+        &t.app,
+        Method::PATCH,
+        &format!("/api/v1/peers/{bob_id}"),
+        Some(&cookie),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let policy_after_disable = t.fw.policy();
+    assert_eq!(policy_after_disable.tcp_port_rules.len(), 1);
+    assert!(policy_after_disable.icmp_pairs.is_empty());
+
+    // Delete databases group -> cascades its ACL rules
+    let (st, _, _) = send(
+        &t.app,
+        Method::DELETE,
+        &format!("/api/v1/groups/{dbs_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    assert!(t.fw.policy().tcp_port_rules.is_empty());
+}
+
+#[tokio::test]
+async fn phase4_subnet_router_and_outbound_nat() {
+    let t = setup_test_app().await;
+    let (_, headers, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    let cookie = extract_cookie(&headers);
+
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/interface/rebuild",
+        Some(&cookie),
+        Some(json!({
+            "address_cidr": "10.88.0.1/24",
+            "listen_port": 51820,
+            "endpoint": "198.51.100.10",
+            "nft_isolate_clients": true,
+            "nat_enabled": true,
+            "nat_egress_interface": "eth0"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let nat = t.fw.nat_config();
+    assert!(nat.enabled);
+    assert_eq!(nat.wg_subnet_cidr, "10.88.0.0/24");
+    assert_eq!(nat.egress_interface.as_deref(), Some("eth0"));
+    assert!(t.fw.is_nat_active().await.unwrap());
+
+    // Reject 0.0.0.0/0 and wg0 overlap
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({
+            "alias": "bad-default",
+            "routed_subnets": ["0.0.0.0/0"]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({
+            "alias": "bad-overlap",
+            "routed_subnets": ["10.88.0.0/25"]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Create gateway peer advertising office LAN 192.168.10.0/24
+    let (st, _, gw_res) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({
+            "alias": "office-gw",
+            "routed_subnets": ["192.168.10.5/24"]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let gw_id = gw_res["peer"]["id"].as_str().unwrap().to_string();
+    assert_eq!(gw_res["peer"]["routed_subnets"], json!(["192.168.10.0/24"]));
+    assert_eq!(t.wg.active_routes(), vec!["192.168.10.0/24".to_string()]);
+    assert!(
+        t.wg.last_written_conf()
+            .contains("AllowedIPs = 10.88.0.2/32, 192.168.10.0/24")
+    );
+
+    // Second peer cannot claim overlapping subnet
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({
+            "alias": "laptop",
+            "routed_subnets": ["192.168.10.128/25"]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _, laptop_res) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({ "alias": "laptop" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let laptop_id = laptop_res["peer"]["id"].as_str().unwrap().to_string();
+
+    // ACL between laptop and office-gw includes both 10.88.0.2 and 192.168.10.0/24
+    let (st, _, acl_res) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/acls",
+        Some(&cookie),
+        Some(json!({
+            "src_peer_id": &laptop_id,
+            "dst_peer_id": &gw_id,
+            "proto": "tcp",
+            "dst_port": 443,
+            "bidirectional": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(acl_res["expanded_pair_count"], 2);
+
+    let policy = t.fw.policy();
+    assert!(
+        policy
+            .tcp_port_rules
+            .contains(&("10.88.0.3".into(), "10.88.0.2".into(), 443))
+    );
+    assert!(
+        policy
+            .tcp_port_rules
+            .contains(&("10.88.0.3".into(), "192.168.10.0/24".into(), 443))
+    );
+
+    // Disabling office-gw withdraws its kernel route
+    let (st, _, _) = send(
+        &t.app,
+        Method::PATCH,
+        &format!("/api/v1/peers/{gw_id}"),
+        Some(&cookie),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(t.wg.active_routes().is_empty());
+
+    // Interface API exposes active_routed_subnets & NAT controls
+    let (st, _, iface_json) = send(
+        &t.app,
+        Method::GET,
+        "/api/v1/interface",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(iface_json["nat_enabled"], true);
+    assert_eq!(iface_json["nat_active"], true);
+    assert_eq!(iface_json["nat_egress_interface"], "eth0");
+}
+
+#[tokio::test]
+async fn phase4_firewall_drop_collector_and_api() {
+    let t = setup_test_app().await;
+    let (_, headers, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    let cookie = extract_cookie(&headers);
+
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/interface/rebuild",
+        Some(&cookie),
+        Some(json!({
+            "address_cidr": "10.88.0.1/24",
+            "listen_port": 51820,
+            "endpoint": "198.51.100.10",
+            "nft_isolate_clients": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (_, _, p1) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({ "alias": "alice" })),
+    )
+    .await;
+    let alice_id = p1["peer"]["id"].as_str().unwrap().to_string();
+
+    let (_, _, p2) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({ "alias": "db-host" })),
+    )
+    .await;
+    let db_id = p2["peer"]["id"].as_str().unwrap().to_string();
+
+    t.fw.push_mock_drop_event(RawFirewallDropEvent {
+        occurred_at: "2026-12-07T08:00:00Z".into(),
+        src_ip: "10.88.0.2".into(),
+        src_port: 55112,
+        dst_ip: "10.88.0.3".into(),
+        dst_port: 5432,
+        proto: "TCP".into(),
+        packet_len: 60,
+        in_iface: "wg0".into(),
+        out_iface: "wg0".into(),
+        journal_cursor: Some("cur-1".into()),
+    });
+    t.fw.push_mock_drop_event(RawFirewallDropEvent {
+        occurred_at: "2026-12-07T08:00:05Z".into(),
+        src_ip: "10.88.0.2".into(),
+        src_port: 0,
+        dst_ip: "10.88.0.3".into(),
+        dst_port: 0,
+        proto: "ICMP".into(),
+        packet_len: 84,
+        in_iface: "wg0".into(),
+        out_iface: "wg0".into(),
+        journal_cursor: Some("cur-2".into()),
+    });
+
+    let mut cursor = None;
+    let count = firewall_drops::poll_and_persist_drops(&t.state, &mut cursor)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(cursor.as_deref(), Some("cur-2"));
+
+    // Duplicate cursor should be ignored safely by UNIQUE index
+    t.fw.push_mock_drop_event(RawFirewallDropEvent {
+        occurred_at: "2026-12-07T08:00:05Z".into(),
+        src_ip: "10.88.0.2".into(),
+        src_port: 0,
+        dst_ip: "10.88.0.3".into(),
+        dst_port: 0,
+        proto: "ICMP".into(),
+        packet_len: 84,
+        in_iface: "wg0".into(),
+        out_iface: "wg0".into(),
+        journal_cursor: Some("cur-2".into()),
+    });
+    assert_eq!(
+        firewall_drops::poll_and_persist_drops(&t.state, &mut cursor)
+            .await
+            .unwrap(),
+        0
+    );
+
+    let (st, _, drops_res) = send(
+        &t.app,
+        Method::GET,
+        "/api/v1/acls/drops?proto=TCP",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(drops_res["total"], 1);
+    assert_eq!(drops_res["logging_active"], true);
+    assert_eq!(drops_res["counter"]["packets"], 3);
+    let item = &drops_res["items"][0];
+    assert_eq!(item["src_alias"], "alice");
+    assert_eq!(item["src_peer_id"], alice_id);
+    assert_eq!(item["dst_alias"], "db-host");
+    assert_eq!(item["dst_peer_id"], db_id);
+    assert_eq!(item["dst_port"], 5432);
+
+    let (st, _, _) = send(
+        &t.app,
+        Method::DELETE,
+        "/api/v1/acls/drops",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+
+    let (st, _, empty_res) = send(
+        &t.app,
+        Method::GET,
+        "/api/v1/acls/drops",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(empty_res["total"], 0);
 }

@@ -7,13 +7,16 @@ import {
   Plus,
   RefreshCw,
   RotateCw,
+  Route,
   Search,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ApiError, api } from "../api/client.ts";
 import type {
+  PeerGroupView,
   PeerProvisionResponse,
   PeerStatusFilter,
   PeerWithRuntime,
@@ -86,6 +89,13 @@ function resolveExpiryValue(
   return { valid: true, expiresAt: new Date(parsed).toISOString() };
 }
 
+function parseSubnetsInput(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
 const STATUS_TABS: { value: PeerStatusFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "online", label: "Online" },
@@ -100,8 +110,10 @@ export function PeersPage({
   onViewFlows,
 }: PeersPageProps) {
   const [peers, setPeers] = useState<PeerWithRuntime[]>([]);
+  const [groups, setGroups] = useState<PeerGroupView[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<PeerStatusFilter>("all");
+  const [groupFilter, setGroupFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -123,8 +135,12 @@ export function PeersPage({
         setRefreshing(true);
       }
       try {
-        const res = await api.listPeers(searchQuery, statusFilter);
+        const [res, grpRes] = await Promise.all([
+          api.listPeers(searchQuery, statusFilter, groupFilter),
+          api.listGroups(),
+        ]);
         setPeers(res.items);
+        setGroups(grpRes.items);
         setError(null);
       } catch (err) {
         if (err instanceof ApiError) {
@@ -137,7 +153,7 @@ export function PeersPage({
         setRefreshing(false);
       }
     },
-    [searchQuery, statusFilter],
+    [searchQuery, statusFilter, groupFilter],
   );
 
   useEffect(() => {
@@ -176,13 +192,37 @@ export function PeersPage({
     }
   }
 
+  const groupFilterOptions: SelectOption[] = useMemo(
+    () => [
+      { value: "all", label: "All Groups" },
+      ...groups.map((g) => ({
+        value: g.id,
+        label: g.name,
+        sublabel: `${g.member_count} ${g.member_count === 1 ? "peer" : "peers"}`,
+      })),
+    ],
+    [groups],
+  );
+
+  // Active advertised subnets across all loaded peers (for quick-add in Client AllowedIPs)
+  const allAdvertisedSubnets = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of peers) {
+      if (!p.enabled) continue;
+      for (const s of p.routed_subnets) {
+        set.add(s);
+      }
+    }
+    return Array.from(set).sort();
+  }, [peers]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-primary">Peers</h1>
           <p className="mt-0.5 text-[13px] text-secondary">
-            Provision client configurations, inspect live handshakes, and rotate X25519 keys.
+            Provision clients, assign groups &amp; advertised subnets, and rotate X25519 keys.
           </p>
         </div>
 
@@ -237,17 +277,30 @@ export function PeersPage({
         </div>
       )}
 
-      {/* Search + Status Tabs */}
+      {/* Search + Group + Status Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-subtle bg-surface p-3 shadow-xs dark:shadow-none">
-        <div className="relative min-w-[240px] max-w-md flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search alias, tunnel IP, or remark..."
-            className="w-full rounded-lg border border-subtle bg-input py-2 pl-9 pr-3 text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
-          />
+        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+          <div className="relative min-w-[220px] max-w-sm flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search alias, IP, subnet, or group..."
+              className="w-full rounded-lg border border-subtle bg-input py-2 pl-9 pr-3 text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
+            />
+          </div>
+
+          {groups.length > 0 && (
+            <div className="w-48">
+              <SelectDropdown
+                value={groupFilter}
+                onChange={setGroupFilter}
+                options={groupFilterOptions}
+                placeholder="All Groups"
+              />
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-1 rounded-lg border border-subtle bg-surface-subtle p-1">
@@ -280,8 +333,8 @@ export function PeersPage({
         <div className="rounded-xl border border-dashed border-subtle bg-surface px-6 py-12 text-center">
           <p className="text-sm font-medium text-primary">No peers found</p>
           <p className="mt-1 text-xs text-muted">
-            {searchQuery || statusFilter !== "all"
-              ? "Try clearing your search filter or status tab."
+            {searchQuery || statusFilter !== "all" || groupFilter !== "all"
+              ? "Try clearing your search filter, group filter, or status tab."
               : "Create your first WireGuard peer to generate a one-time config and QR code."}
           </p>
         </div>
@@ -320,6 +373,30 @@ export function PeersPage({
                       {peer.has_preshared_key ? "PSK" : "no-psk"}
                     </span>
                   </div>
+
+                  {(peer.groups.length > 0 || peer.routed_subnets.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {peer.groups.map((grp) => (
+                        <span
+                          key={grp.id}
+                          className="inline-flex items-center gap-1 rounded-md border border-subtle bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-secondary"
+                        >
+                          <Tag className="h-2.5 w-2.5 text-muted" />
+                          {grp.name}
+                        </span>
+                      ))}
+                      {peer.routed_subnets.map((cidr) => (
+                        <span
+                          key={cidr}
+                          className="inline-flex items-center gap-1 rounded-md border border-subtle bg-surface-subtle px-2 py-0.5 font-mono text-[11px] text-primary"
+                          title="Advertised subnet routed via this peer"
+                        >
+                          <Route className="h-2.5 w-2.5 text-emerald-600 dark:text-emerald-400" />
+                          {cidr}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Controls: Enabled Switch + Calm Unified Action Buttons */}
@@ -439,6 +516,8 @@ export function PeersPage({
 
       {createOpen && (
         <CreatePeerModal
+          groups={groups}
+          advertisedSubnets={allAdvertisedSubnets}
           onClose={() => setCreateOpen(false)}
           onCreated={(res) => {
             setCreateOpen(false);
@@ -454,10 +533,13 @@ export function PeersPage({
       {editingPeer && (
         <EditPeerModal
           peer={editingPeer}
+          groups={groups}
+          advertisedSubnets={allAdvertisedSubnets}
           onClose={() => setEditingPeer(null)}
           onUpdated={(updated) => {
             setEditingPeer(null);
             setPeers((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+            void loadPeers(false);
           }}
         />
       )}
@@ -484,6 +566,7 @@ export function PeersPage({
           onDeleted={(deletedId) => {
             setDeletingPeer(null);
             setPeers((prev) => prev.filter((item) => item.id !== deletedId));
+            void loadPeers(false);
           }}
         />
       )}
@@ -499,10 +582,25 @@ export function PeersPage({
   );
 }
 
+function appendSubnetToAllowedIps(current: string, cidr: string): string {
+  const parts = current
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (parts.includes(cidr)) {
+    return parts.join(", ");
+  }
+  return [...parts, cidr].join(", ");
+}
+
 function CreatePeerModal({
+  groups,
+  advertisedSubnets,
   onClose,
   onCreated,
 }: {
+  groups: PeerGroupView[];
+  advertisedSubnets: string[];
   onClose: () => void;
   onCreated: (res: PeerProvisionResponse) => void;
 }) {
@@ -510,12 +608,20 @@ function CreatePeerModal({
   const [remark, setRemark] = useState("");
   const [tunnelIp, setTunnelIp] = useState("");
   const [clientAllowedIps, setClientAllowedIps] = useState("");
+  const [routedSubnetsInput, setRoutedSubnetsInput] = useState("");
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
   const [keepalive, setKeepalive] = useState("25");
   const [enablePsk, setEnablePsk] = useState(true);
   const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>("never");
   const [customExpiry, setCustomExpiry] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function toggleGroup(groupId: string) {
+    setSelectedGroupIds((prev) =>
+      prev.includes(groupId) ? prev.filter((id) => id !== groupId) : [...prev, groupId],
+    );
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -544,6 +650,8 @@ function CreatePeerModal({
         remark: remark.trim(),
         tunnel_ip: tunnelIp.trim() ? tunnelIp.trim() : null,
         ...(clientAllowedIps.trim() ? { client_allowed_ips: clientAllowedIps.trim() } : {}),
+        routed_subnets: parseSubnetsInput(routedSubnetsInput),
+        group_ids: selectedGroupIds,
         persistent_keepalive: parsedKeepalive,
         enable_preshared_key: enablePsk,
         expires_at: expiryResult.expiresAt,
@@ -563,7 +671,7 @@ function CreatePeerModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
-      <div className="w-full max-w-lg overflow-visible rounded-xl border border-strong bg-surface shadow-2xl">
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-xl border border-strong bg-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-subtle px-5 py-4">
           <h3 className="text-base font-semibold text-primary">Create WireGuard Peer</h3>
           <button
@@ -670,7 +778,72 @@ function CreatePeerModal({
               placeholder="Leave blank for wg0 subnet (e.g. 0.0.0.0/0 for full tunnel)"
               className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
             />
+            {advertisedSubnets.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-muted">Quick-add peer subnets:</span>
+                {advertisedSubnets.map((cidr) => (
+                  <button
+                    key={cidr}
+                    type="button"
+                    onClick={() =>
+                      setClientAllowedIps((prev) => appendSubnetToAllowedIps(prev, cidr))
+                    }
+                    className="rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-secondary hover:border-strong hover:text-primary"
+                  >
+                    + {cidr}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
+
+          <div>
+            <label
+              htmlFor="create-routed-subnets"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
+            >
+              Advertised Subnets (Subnet Router)
+            </label>
+            <input
+              id="create-routed-subnets"
+              type="text"
+              value={routedSubnetsInput}
+              onChange={(e) => setRoutedSubnetsInput(e.target.value)}
+              placeholder="e.g. 192.168.10.0/24, 172.16.20.0/24"
+              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
+            />
+            <p className="mt-1 text-[11px] text-muted">
+              Optional IPv4 LAN CIDRs behind this peer to route through wg0.
+            </p>
+          </div>
+
+          {groups.length > 0 && (
+            <div>
+              <div className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary">
+                Peer Groups
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {groups.map((grp) => {
+                  const selected = selectedGroupIds.includes(grp.id);
+                  return (
+                    <button
+                      key={grp.id}
+                      type="button"
+                      onClick={() => toggleGroup(grp.id)}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                        selected
+                          ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                          : "border-subtle bg-surface-subtle text-secondary hover:border-strong hover:text-primary"
+                      }`}
+                    >
+                      <Tag className="h-3 w-3" />
+                      {grp.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
@@ -758,10 +931,14 @@ function CreatePeerModal({
 
 function EditPeerModal({
   peer,
+  groups,
+  advertisedSubnets,
   onClose,
   onUpdated,
 }: {
   peer: PeerWithRuntime;
+  groups: PeerGroupView[];
+  advertisedSubnets: string[];
   onClose: () => void;
   onUpdated: (updated: PeerWithRuntime) => void;
 }) {
@@ -769,6 +946,8 @@ function EditPeerModal({
   const [alias, setAlias] = useState(peer.alias);
   const [remark, setRemark] = useState(peer.remark);
   const [clientAllowedIps, setClientAllowedIps] = useState(peer.client_allowed_ips);
+  const [routedSubnetsInput, setRoutedSubnetsInput] = useState(peer.routed_subnets.join(", "));
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>(peer.groups.map((g) => g.id));
   const [keepalive, setKeepalive] = useState(String(peer.persistent_keepalive));
   const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>(
     peer.expires_at ? "custom" : "never",
@@ -776,6 +955,12 @@ function EditPeerModal({
   const [customExpiry, setCustomExpiry] = useState(initialCustomExpiry);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function toggleGroup(groupId: string) {
+    setSelectedGroupIds((prev) =>
+      prev.includes(groupId) ? prev.filter((id) => id !== groupId) : [...prev, groupId],
+    );
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -798,6 +983,8 @@ function EditPeerModal({
       alias: alias.trim(),
       remark: remark.trim(),
       client_allowed_ips: clientAllowedIps.trim(),
+      routed_subnets: parseSubnetsInput(routedSubnetsInput),
+      group_ids: selectedGroupIds,
       persistent_keepalive: parsedKeepalive,
     };
 
@@ -828,9 +1015,11 @@ function EditPeerModal({
     }
   }
 
+  const otherSubnets = advertisedSubnets.filter((s) => !peer.routed_subnets.includes(s));
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
-      <div className="w-full max-w-lg overflow-visible rounded-xl border border-strong bg-surface shadow-2xl">
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-xl border border-strong bg-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-subtle px-5 py-4">
           <div>
             <h3 className="text-base font-semibold text-primary">Edit Peer</h3>
@@ -921,6 +1110,69 @@ function EditPeerModal({
               />
             </div>
           </div>
+
+          {otherSubnets.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-muted">Quick-add peer subnets:</span>
+              {otherSubnets.map((cidr) => (
+                <button
+                  key={cidr}
+                  type="button"
+                  onClick={() =>
+                    setClientAllowedIps((prev) => appendSubnetToAllowedIps(prev, cidr))
+                  }
+                  className="rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-secondary hover:border-strong hover:text-primary"
+                >
+                  + {cidr}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="edit-routed-subnets"
+              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
+            >
+              Advertised Subnets (Subnet Router)
+            </label>
+            <input
+              id="edit-routed-subnets"
+              type="text"
+              value={routedSubnetsInput}
+              onChange={(e) => setRoutedSubnetsInput(e.target.value)}
+              placeholder="e.g. 192.168.10.0/24"
+              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none focus:ring-1 focus:ring-emerald-500/30"
+            />
+          </div>
+
+          {groups.length > 0 && (
+            <div>
+              <div className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary">
+                Peer Groups
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {groups.map((grp) => {
+                  const selected = selectedGroupIds.includes(grp.id);
+                  return (
+                    <button
+                      key={grp.id}
+                      type="button"
+                      onClick={() => toggleGroup(grp.id)}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                        selected
+                          ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                          : "border-subtle bg-surface-subtle text-secondary hover:border-strong hover:text-primary"
+                      }`}
+                    >
+                      <Tag className="h-3 w-3" />
+                      {grp.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>

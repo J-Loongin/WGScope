@@ -6,6 +6,7 @@ use wgscoped::{
     cli::{Cli, Command, ResetPasswordArgs, ServeArgs},
     crypto, db,
     firewall::{FirewallDriver, mock::MockFirewall},
+    firewall_drops,
     flow::{self, FlowCollector, mock::MockFlowCollector},
     peer_expiry, routes,
     state::AppState,
@@ -71,6 +72,7 @@ async fn run_serve(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
 
     tokio::spawn(flow::service::run_flow_collector_loop(state.clone()));
     tokio::spawn(peer_expiry::run_peer_expiry_loop(state.clone()));
+    tokio::spawn(firewall_drops::run_drop_collector_loop(state.clone()));
 
     let app = routes::build_router(state);
     let listener = tokio::net::TcpListener::bind(&args.listen).await?;

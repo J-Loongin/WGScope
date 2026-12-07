@@ -1,5 +1,5 @@
-use ipnet::IpNet;
-use std::collections::HashSet;
+use ipnet::{IpNet, Ipv4Net};
+use std::collections::{BTreeSet, HashSet};
 use std::net::IpAddr;
 
 use crate::error::AppError;
@@ -191,6 +191,112 @@ pub fn allocate_next_tunnel_ip(
     }
 }
 
+/// Parse comma-separated routed subnets stored in SQLite into a clean `Vec<String>`.
+pub fn parse_routed_subnets_csv(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn ipv4_nets_overlap(a: Ipv4Net, b: Ipv4Net) -> bool {
+    a.contains(&b) || b.contains(&a)
+}
+
+/// Validate and normalize peer `routed_subnets` (IPv4 CIDRs behind a subnet-router peer).
+/// Rejects IPv6, `0.0.0.0/0`, overlaps with `interface_cidr`, self-overlaps, and overlaps
+/// with subnets already advertised by other peers.
+pub fn validate_routed_subnets(
+    interface_cidr: &str,
+    requested: &[String],
+    other_peer_subnets: &[String],
+) -> Result<Vec<String>, AppError> {
+    let iface_net = match parse_interface_cidr(interface_cidr)? {
+        IpNet::V4(v4) => v4.trunc(),
+        IpNet::V6(_) => {
+            return Err(AppError::validation(
+                "Routed subnets are only supported on IPv4 wg0 interfaces",
+            ));
+        }
+    };
+
+    let other_nets: Vec<Ipv4Net> = other_peer_subnets
+        .iter()
+        .filter_map(|s| s.trim().parse::<Ipv4Net>().ok().map(|n| n.trunc()))
+        .collect();
+
+    let mut normalized = BTreeSet::new();
+    let mut parsed_list: Vec<Ipv4Net> = Vec::new();
+
+    for raw in requested {
+        for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let net: Ipv4Net = part.parse::<Ipv4Net>().map_err(|_| {
+                AppError::validation(format!(
+                    "Invalid IPv4 CIDR in routed_subnets: {part} (IPv6 not supported)"
+                ))
+            })?;
+            let trunc = net.trunc();
+            if trunc.prefix_len() == 0 {
+                return Err(AppError::validation(
+                    "routed_subnets cannot contain default route 0.0.0.0/0",
+                ));
+            }
+            if ipv4_nets_overlap(trunc, iface_net) {
+                return Err(AppError::validation(format!(
+                    "Routed subnet {trunc} overlaps with wg0 interface subnet {iface_net}"
+                )));
+            }
+            for existing in &parsed_list {
+                if *existing != trunc && ipv4_nets_overlap(trunc, *existing) {
+                    return Err(AppError::validation(format!(
+                        "Routed subnet {trunc} overlaps with {existing} in the same peer"
+                    )));
+                }
+            }
+            for other in &other_nets {
+                if ipv4_nets_overlap(trunc, *other) {
+                    return Err(AppError::validation(format!(
+                        "Routed subnet {trunc} conflicts with {other} assigned to another peer"
+                    )));
+                }
+            }
+            if normalized.insert(trunc.to_string()) {
+                parsed_list.push(trunc);
+            }
+        }
+    }
+
+    Ok(normalized.into_iter().collect())
+}
+
+/// Validate an optional Linux egress interface name (empty string selects auto-detect).
+pub fn validate_linux_ifname(name: &str) -> Result<String, AppError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 15 {
+        return Err(AppError::validation(
+            "nat_egress_interface must be at most 15 characters",
+        ));
+    }
+    if trimmed == "wg0" || trimmed == "lo" {
+        return Err(AppError::validation(format!(
+            "nat_egress_interface cannot be {trimmed}"
+        )));
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(AppError::validation(
+            "nat_egress_interface contains invalid characters",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
 fn collect_used_ips(existing_tunnel_ips: &[String]) -> HashSet<IpAddr> {
     existing_tunnel_ips
         .iter()
@@ -260,5 +366,45 @@ mod tests {
             network_cidr_string("10.88.0.1/24").unwrap(),
             "10.88.0.0/24"
         );
+    }
+
+    #[test]
+    fn validates_routed_subnets_and_rejects_conflicts() {
+        let valid = validate_routed_subnets(
+            "10.88.0.1/24",
+            &["192.168.10.5/24".into(), "172.16.20.0/24".into()],
+            &["10.20.0.0/16".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            valid,
+            vec!["172.16.20.0/24".to_string(), "192.168.10.0/24".to_string()]
+        );
+
+        assert!(validate_routed_subnets("10.88.0.1/24", &["0.0.0.0/0".into()], &[]).is_err());
+        assert!(validate_routed_subnets("10.88.0.1/24", &["10.88.0.0/25".into()], &[]).is_err());
+        assert!(
+            validate_routed_subnets("10.88.0.1/24", &["10.20.1.0/24".into()], &["10.20.0.0/16".into()])
+                .is_err()
+        );
+        assert!(
+            validate_routed_subnets(
+                "10.88.0.1/24",
+                &["192.168.0.0/16".into(), "192.168.1.0/24".into()],
+                &[],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn validates_linux_ifname() {
+        assert_eq!(validate_linux_ifname("").unwrap(), "");
+        assert_eq!(validate_linux_ifname(" eth0 ").unwrap(), "eth0");
+        assert_eq!(validate_linux_ifname("enp1s0f0").unwrap(), "enp1s0f0");
+        assert!(validate_linux_ifname("wg0").is_err());
+        assert!(validate_linux_ifname("lo").is_err());
+        assert!(validate_linux_ifname("eth0;rm").is_err());
+        assert!(validate_linux_ifname("abcdefghijklmnop").is_err());
     }
 }

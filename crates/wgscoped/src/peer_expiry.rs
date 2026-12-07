@@ -79,6 +79,8 @@ pub async fn sweep_expired_peers(state: &AppState) -> Result<usize, AppError> {
                 .remove_peer(&iface.name, &peer.public_key, &rendered)
                 .await?;
         }
+        let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
+        state.wg.sync_routes(&iface.name, &active_subnets).await?;
     }
 
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
@@ -222,18 +224,21 @@ mod tests {
                     public_key: "PUB_EXP".into(),
                     preshared_key: None,
                     tunnel_ip: "10.88.0.2/32".into(),
+                    routed_subnets: Vec::new(),
                     persistent_keepalive: 25,
                 },
                 WgPeerSpec {
                     public_key: "PUB_OK".into(),
                     preshared_key: None,
                     tunnel_ip: "10.88.0.3/32".into(),
+                    routed_subnets: Vec::new(),
                     persistent_keepalive: 25,
                 },
                 WgPeerSpec {
                     public_key: "PUB_PERM".into(),
                     preshared_key: None,
                     tunnel_ip: "10.88.0.4/32".into(),
+                    routed_subnets: Vec::new(),
                     persistent_keepalive: 25,
                 },
             ],

@@ -113,6 +113,7 @@ mod tests {
             public_key: "PUBKEY1".into(),
             preshared_key: None,
             client_allowed_ips: "10.88.0.0/24".into(),
+            routed_subnets: "".into(),
             persistent_keepalive: 25,
             enabled: true,
             expires_at: None,

@@ -35,6 +35,9 @@ export interface OverviewInterface {
   public_key: string | null;
   nft_isolate_clients: boolean;
   nft_active: boolean;
+  nat_enabled: boolean;
+  nat_active: boolean;
+  ip_forward_enabled: boolean;
 }
 
 export interface OverviewStats {
@@ -65,6 +68,13 @@ export interface InterfaceResponse {
   public_key: string | null;
   nft_isolate_clients: boolean;
   nft_active: boolean;
+  nat_enabled: boolean;
+  nat_egress_interface: string;
+  detected_egress_interface: string | null;
+  available_egress_interfaces: string[];
+  nat_active: boolean;
+  ip_forward_enabled: boolean;
+  active_routed_subnets: string[];
   updated_at: string | null;
 }
 
@@ -75,6 +85,9 @@ export interface UpdateInterfaceRequest {
   dns: string;
   mtu: number;
   nft_isolate_clients: boolean;
+  nat_enabled?: boolean;
+  nat_egress_interface?: string;
+  enable_ip_forward?: boolean;
 }
 
 export interface RebuildInterfaceRequest {
@@ -84,6 +97,9 @@ export interface RebuildInterfaceRequest {
   dns: string;
   mtu: number;
   nft_isolate_clients: boolean;
+  nat_enabled?: boolean;
+  nat_egress_interface?: string;
+  enable_ip_forward?: boolean;
   regenerate_server_key: boolean;
 }
 
@@ -99,6 +115,44 @@ export interface PeerRuntime {
   tx_bytes: number;
 }
 
+export interface PeerGroupSummary {
+  id: string;
+  name: string;
+}
+
+export interface PeerGroupMemberSummary {
+  peer_id: string;
+  alias: string;
+  tunnel_ip: string;
+  enabled: boolean;
+}
+
+export interface PeerGroupView {
+  id: string;
+  name: string;
+  description: string;
+  member_count: number;
+  members: PeerGroupMemberSummary[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PeerGroupListResponse {
+  items: PeerGroupView[];
+}
+
+export interface CreateGroupRequest {
+  name: string;
+  description?: string;
+  member_peer_ids?: string[];
+}
+
+export interface UpdateGroupRequest {
+  name?: string;
+  description?: string;
+  member_peer_ids?: string[];
+}
+
 export interface PeerWithRuntime {
   id: string;
   alias: string;
@@ -107,6 +161,8 @@ export interface PeerWithRuntime {
   public_key: string;
   has_preshared_key: boolean;
   client_allowed_ips: string;
+  routed_subnets: string[];
+  groups: PeerGroupSummary[];
   persistent_keepalive: number;
   enabled: boolean;
   expires_at: string | null;
@@ -127,6 +183,8 @@ export interface CreatePeerRequest {
   remark?: string;
   tunnel_ip?: string | null;
   client_allowed_ips?: string;
+  routed_subnets?: string[];
+  group_ids?: string[];
   persistent_keepalive?: number;
   enable_preshared_key?: boolean;
   expires_at?: string | null;
@@ -136,6 +194,8 @@ export interface UpdatePeerRequest {
   alias?: string;
   remark?: string;
   client_allowed_ips?: string;
+  routed_subnets?: string[];
+  group_ids?: string[];
   persistent_keepalive?: number;
   enabled?: boolean;
   expires_at?: string | null;
@@ -311,13 +371,22 @@ export interface FlowTopologyParams {
 }
 
 export type AclProtocol = "any" | "tcp" | "udp" | "icmp";
+export type AclEndpointType = "peer" | "group";
 
 export interface PeerAclView {
   id: string;
-  src_peer_id: string;
+  src_type: AclEndpointType;
+  src_id: string;
+  src_label: string;
+  src_sublabel: string;
+  dst_type: AclEndpointType;
+  dst_id: string;
+  dst_label: string;
+  dst_sublabel: string;
+  src_peer_id: string | null;
   src_alias: string;
   src_tunnel_ip: string;
-  dst_peer_id: string;
+  dst_peer_id: string | null;
   dst_alias: string;
   dst_tunnel_ip: string;
   proto: AclProtocol;
@@ -325,6 +394,7 @@ export interface PeerAclView {
   bidirectional: boolean;
   enabled: boolean;
   active_in_firewall: boolean;
+  expanded_pair_count: number;
   remark: string;
   created_at: string;
   updated_at: string;
@@ -338,8 +408,12 @@ export interface PeerAclListResponse {
 }
 
 export interface CreatePeerAclRequest {
-  src_peer_id: string;
-  dst_peer_id: string;
+  src_type?: AclEndpointType;
+  src_id?: string;
+  dst_type?: AclEndpointType;
+  dst_id?: string;
+  src_peer_id?: string;
+  dst_peer_id?: string;
   proto?: AclProtocol;
   dst_port?: number | null;
   bidirectional: boolean;
@@ -356,3 +430,40 @@ export interface UpdatePeerAclRequest {
 
 export type CreateAclRequest = CreatePeerAclRequest;
 export type UpdateAclRequest = UpdatePeerAclRequest;
+
+export interface FirewallDropCounter {
+  packets: number;
+  bytes: number;
+}
+
+export interface FirewallDropRecord {
+  id: number;
+  occurred_at: string;
+  src_ip: string;
+  src_port: number;
+  src_alias: string;
+  src_peer_id: string | null;
+  dst_ip: string;
+  dst_port: number;
+  dst_alias: string;
+  dst_peer_id: string | null;
+  proto: string;
+  packet_len: number;
+  in_iface: string;
+  out_iface: string;
+  reason: string;
+}
+
+export interface FirewallDropListResponse {
+  items: FirewallDropRecord[];
+  total: number;
+  counter: FirewallDropCounter;
+  logging_active: boolean;
+}
+
+export interface ListDropsParams {
+  proto?: FlowProtoFilter;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}

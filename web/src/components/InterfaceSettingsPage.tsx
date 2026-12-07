@@ -4,8 +4,10 @@ import {
   CheckCircle2,
   Copy,
   FileCode2,
+  Globe,
   KeyRound,
   RefreshCw,
+  Route,
   Save,
   ServerCog,
   Shield,
@@ -15,6 +17,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, api } from "../api/client.ts";
 import type { InterfaceResponse } from "../api/types.ts";
 import { formatDateTime } from "../utils/format.ts";
+import { SelectDropdown, type SelectOption } from "./SelectDropdown.tsx";
 import { InterfaceStateBadge, IsolationBadge } from "./StatusBadges.tsx";
 
 interface InterfaceSettingsPageProps {
@@ -34,6 +37,9 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
   const [dns, setDns] = useState("1.1.1.1");
   const [mtu, setMtu] = useState("1420");
   const [nftIsolateClients, setNftIsolateClients] = useState(true);
+  const [natEnabled, setNatEnabled] = useState(false);
+  const [natEgressInterface, setNatEgressInterface] = useState("");
+  const [enableIpForward, setEnableIpForward] = useState(false);
   const [regenerateServerKey, setRegenerateServerKey] = useState(false);
 
   const [savingSettings, setSavingSettings] = useState(false);
@@ -62,6 +68,9 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
     setDns(data.dns || "");
     setMtu(String(data.mtu || 1420));
     setNftIsolateClients(data.nft_isolate_clients);
+    setNatEnabled(data.nat_enabled);
+    setNatEgressInterface(data.nat_egress_interface || "");
+    setEnableIpForward(data.ip_forward_enabled);
   }, []);
 
   const loadInterface = useCallback(async () => {
@@ -125,9 +134,12 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
         dns: dns.trim(),
         mtu: parsed.parsedMtu,
         nft_isolate_clients: nftIsolateClients,
+        nat_enabled: natEnabled,
+        nat_egress_interface: natEgressInterface.trim(),
+        enable_ip_forward: enableIpForward || natEnabled,
       });
       syncFormFromInterface(updated);
-      setNotice("Interface settings saved and nftables isolation rules synced.");
+      setNotice("Interface settings, routing, and nftables rules synced.");
       onInterfaceUpdated?.();
     } catch (err) {
       if (err instanceof ApiError) {
@@ -158,6 +170,9 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
         dns: dns.trim(),
         mtu: parsed.parsedMtu,
         nft_isolate_clients: nftIsolateClients,
+        nat_enabled: natEnabled,
+        nat_egress_interface: natEgressInterface.trim(),
+        enable_ip_forward: enableIpForward || natEnabled,
         regenerate_server_key: regenerateServerKey,
       });
       syncFormFromInterface(updated);
@@ -255,6 +270,20 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
     );
   }
 
+  const detectedEgress = iface?.detected_egress_interface ?? null;
+  const egressOptions: SelectOption[] = [
+    {
+      value: "",
+      label: detectedEgress ? `Auto (${detectedEgress})` : "Auto (default route)",
+      sublabel: "Recommended",
+    },
+    ...(iface?.available_egress_interfaces ?? []).map((name) => ({
+      value: name,
+      label: name,
+      sublabel: name === detectedEgress ? "Default route" : "Host interface",
+    })),
+  ];
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -263,7 +292,7 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
             Interface &amp; System Settings
           </h1>
           <p className="mt-0.5 text-[13px] text-secondary">
-            Configure wg0 tunnel parameters, nftables client isolation, and operator credentials.
+            Configure wg0 tunnel parameters, outbound NAT, nftables isolation, and credentials.
           </p>
         </div>
 
@@ -310,6 +339,18 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 {iface && <InterfaceStateBadge state={iface.state} />}
                 {iface && (
                   <IsolationBadge enabled={iface.nft_isolate_clients} active={iface.nft_active} />
+                )}
+                {iface?.nat_enabled && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                      iface.nat_active
+                        ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                    }`}
+                  >
+                    <Globe className="h-3 w-3" />
+                    {iface.nat_active ? "NAT Active" : "NAT Pending"}
+                  </span>
                 )}
               </div>
               <div className="mt-0.5 text-[11px] text-muted">
@@ -426,7 +467,7 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                   nftables Client Isolation
                 </div>
                 <p className="mt-0.5 text-[11px] text-secondary">
-                  Drop peer-to-peer lateral traffic inside wg0 while allowing egress.
+                  Drop peer-to-peer lateral traffic inside wg0 unless whitelisted.
                 </p>
               </div>
               <button
@@ -445,6 +486,113 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
                 />
               </button>
             </div>
+          </div>
+
+          {/* Routing & Outbound NAT Section */}
+          <div className="space-y-4 rounded-xl border border-subtle bg-surface-subtle/50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+                <Route className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Routing &amp; Outbound NAT (Masquerade)</span>
+              </div>
+              <span className="font-mono text-[11px] text-muted">
+                ip_forward={iface?.ip_forward_enabled ? "1" : "0"} ·{" "}
+                {(iface?.active_routed_subnets ?? []).length} advertised{" "}
+                {(iface?.active_routed_subnets ?? []).length === 1 ? "subnet" : "subnets"}
+              </span>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="flex items-center justify-between rounded-lg border border-subtle bg-surface px-4 py-3">
+                <div className="pr-3">
+                  <div className="text-xs font-semibold text-primary">IPv4 Forwarding</div>
+                  <p className="mt-0.5 text-[11px] text-secondary">
+                    Kernel <span className="font-mono">net.ipv4.ip_forward</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enableIpForward || natEnabled}
+                  disabled={natEnabled}
+                  title={
+                    natEnabled
+                      ? "Required when Outbound NAT is enabled"
+                      : "Toggle Linux IPv4 forwarding"
+                  }
+                  onClick={() => setEnableIpForward((v) => !v)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:opacity-60 ${
+                    enableIpForward || natEnabled ? "bg-emerald-600" : "bg-strong"
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                      enableIpForward || natEnabled ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-subtle bg-surface px-4 py-3">
+                <div className="pr-3">
+                  <div className="text-xs font-semibold text-primary">Outbound NAT</div>
+                  <p className="mt-0.5 text-[11px] text-secondary">
+                    Masquerade wg0 internet egress
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={natEnabled}
+                  onClick={() => {
+                    const next = !natEnabled;
+                    setNatEnabled(next);
+                    if (next) setEnableIpForward(true);
+                  }}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    natEnabled ? "bg-emerald-600" : "bg-strong"
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                      natEnabled ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="iface-egress"
+                  className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-secondary"
+                >
+                  Egress Interface
+                </label>
+                <SelectDropdown
+                  id="iface-egress"
+                  value={natEgressInterface}
+                  onChange={setNatEgressInterface}
+                  options={egressOptions}
+                  disabled={!natEnabled}
+                />
+              </div>
+            </div>
+
+            {(iface?.active_routed_subnets ?? []).length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-subtle pt-3">
+                <span className="text-[11px] font-medium text-secondary">
+                  Active Kernel Subnet Routes:
+                </span>
+                {(iface?.active_routed_subnets ?? []).map((cidr) => (
+                  <span
+                    key={cidr}
+                    className="rounded border border-subtle bg-surface px-2 py-0.5 font-mono text-[11px] text-primary"
+                  >
+                    {cidr} → wg0
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-subtle bg-surface-subtle/60 p-4">

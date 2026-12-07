@@ -29,6 +29,7 @@ pub struct WgPeerSpec {
     pub public_key: String,
     pub preshared_key: Option<String>,
     pub tunnel_ip: String,
+    pub routed_subnets: Vec<String>,
     pub persistent_keepalive: u16,
 }
 
@@ -80,6 +81,8 @@ pub trait WireGuardDriver: Send + Sync {
         public_key: &str,
         rendered_conf: &str,
     ) -> Result<(), AppError>;
+
+    async fn sync_routes(&self, ifname: &str, subnets: &[String]) -> Result<(), AppError>;
 
     async fn peer_stats(
         &self,

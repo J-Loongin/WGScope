@@ -6,6 +6,7 @@ use axum::{
 };
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
 use crate::{
@@ -31,6 +32,12 @@ pub struct PeerRuntimeDto {
     pub tx_bytes: u64,
 }
 
+#[derive(Serialize, Clone)]
+pub struct PeerGroupSummary {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Serialize)]
 pub struct PeerWithRuntime {
     pub id: String,
@@ -40,6 +47,8 @@ pub struct PeerWithRuntime {
     pub public_key: String,
     pub has_preshared_key: bool,
     pub client_allowed_ips: String,
+    pub routed_subnets: Vec<String>,
+    pub groups: Vec<PeerGroupSummary>,
     pub persistent_keepalive: i64,
     pub enabled: bool,
     pub expires_at: Option<String>,
@@ -67,6 +76,15 @@ pub fn build_peer_with_runtime(
     peer: &db::PeerRow,
     stats: Option<&PeerRuntimeStats>,
     now_epoch: i64,
+) -> PeerWithRuntime {
+    build_peer_with_runtime_and_groups(peer, stats, now_epoch, Vec::new())
+}
+
+pub fn build_peer_with_runtime_and_groups(
+    peer: &db::PeerRow,
+    stats: Option<&PeerRuntimeStats>,
+    now_epoch: i64,
+    groups: Vec<PeerGroupSummary>,
 ) -> PeerWithRuntime {
     let runtime = match stats {
         Some(s) if peer.enabled => {
@@ -117,6 +135,8 @@ pub fn build_peer_with_runtime(
         public_key: peer.public_key.clone(),
         has_preshared_key: peer.preshared_key.as_ref().is_some_and(|p| !p.is_empty()),
         client_allowed_ips: peer.client_allowed_ips.clone(),
+        routed_subnets: ipam::parse_routed_subnets_csv(&peer.routed_subnets),
+        groups,
         persistent_keepalive: peer.persistent_keepalive,
         enabled: peer.enabled,
         expires_at: peer.expires_at.clone(),
@@ -129,10 +149,52 @@ pub fn build_peer_with_runtime(
     }
 }
 
+async fn build_peer_groups_map(
+    pool: &sqlx::SqlitePool,
+) -> Result<HashMap<String, Vec<PeerGroupSummary>>, AppError> {
+    let memberships = db::list_peer_group_memberships(pool).await?;
+    let mut map: HashMap<String, Vec<PeerGroupSummary>> = HashMap::new();
+    for m in memberships {
+        map.entry(m.peer_id).or_default().push(PeerGroupSummary {
+            id: m.group_id,
+            name: m.group_name,
+        });
+    }
+    Ok(map)
+}
+
+async fn validate_group_ids(
+    pool: &sqlx::SqlitePool,
+    raw_ids: &[String],
+) -> Result<Vec<String>, AppError> {
+    let unique: Vec<String> = raw_ids
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if unique.is_empty() {
+        return Ok(Vec::new());
+    }
+    let existing: BTreeSet<String> = db::list_peer_groups(pool)
+        .await?
+        .into_iter()
+        .map(|g| g.id)
+        .collect();
+    for id in &unique {
+        if !existing.contains(id) {
+            return Err(AppError::validation(format!("Unknown group_id: {id}")));
+        }
+    }
+    Ok(unique)
+}
+
 #[derive(Deserialize)]
 pub struct ListPeersQuery {
     pub q: Option<String>,
     pub status: Option<String>,
+    pub group_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -147,6 +209,7 @@ pub async fn list_peers(
 ) -> Result<Json<ListPeersResponse>, AppError> {
     let iface = db::get_interface(&state.db).await?;
     let peers = db::list_peers(&state.db).await?;
+    let mut groups_map = build_peer_groups_map(&state.db).await?;
     let runtime_map = if iface.configured {
         state.wg.peer_stats(&iface.name).await?
     } else {
@@ -165,17 +228,39 @@ pub async fn list_peers(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("all");
+    let group_filter = query
+        .group_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all");
 
     let now_epoch = db::now_utc().timestamp();
     let mut items = Vec::with_capacity(peers.len());
 
     for peer in &peers {
-        let dto = build_peer_with_runtime(peer, runtime_map.get(&peer.public_key), now_epoch);
+        let peer_groups = groups_map.remove(&peer.id).unwrap_or_default();
+        if let Some(gid) = group_filter {
+            if !peer_groups.iter().any(|g| g.id == gid) {
+                continue;
+            }
+        }
+
+        let dto = build_peer_with_runtime_and_groups(
+            peer,
+            runtime_map.get(&peer.public_key),
+            now_epoch,
+            peer_groups,
+        );
 
         if let Some(ref q) = q_lower {
             let matches_q = dto.alias.to_lowercase().contains(q)
                 || dto.tunnel_ip.to_lowercase().contains(q)
-                || dto.remark.to_lowercase().contains(q);
+                || dto.remark.to_lowercase().contains(q)
+                || dto
+                    .routed_subnets
+                    .iter()
+                    .any(|s| s.to_lowercase().contains(q))
+                || dto.groups.iter().any(|g| g.name.to_lowercase().contains(q));
             if !matches_q {
                 continue;
             }
@@ -208,6 +293,8 @@ pub struct CreatePeerRequest {
     pub remark: Option<String>,
     pub tunnel_ip: Option<String>,
     pub client_allowed_ips: Option<String>,
+    pub routed_subnets: Option<Vec<String>>,
+    pub group_ids: Option<Vec<String>>,
     pub persistent_keepalive: Option<i64>,
     pub enable_preshared_key: Option<bool>,
     pub expires_at: Option<String>,
@@ -259,6 +346,21 @@ pub async fn create_peer(
         None => ipam::network_cidr_string(&iface.address_cidr)?,
     };
 
+    let other_subnets: Vec<String> = existing_peers
+        .iter()
+        .flat_map(|p| ipam::parse_routed_subnets_csv(&p.routed_subnets))
+        .collect();
+    let routed_subnets_vec = match req.routed_subnets.as_deref() {
+        Some(raw) => ipam::validate_routed_subnets(&iface.address_cidr, raw, &other_subnets)?,
+        None => Vec::new(),
+    };
+    let routed_subnets_csv = routed_subnets_vec.join(", ");
+
+    let group_ids = match req.group_ids.as_deref() {
+        Some(raw) => validate_group_ids(&state.db, raw).await?,
+        None => Vec::new(),
+    };
+
     let persistent_keepalive = req.persistent_keepalive.unwrap_or(25);
     if !(0..=65535).contains(&persistent_keepalive) {
         return Err(AppError::validation(
@@ -285,7 +387,7 @@ pub async fn create_peer(
     let now = db::format_utc(now_dt);
 
     sqlx::query(
-        "INSERT INTO peers (id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, persistent_keepalive, enabled, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+        "INSERT INTO peers (id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, routed_subnets, persistent_keepalive, enabled, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&alias)
@@ -294,12 +396,17 @@ pub async fn create_peer(
     .bind(&client_kp.public_key)
     .bind(&preshared_key)
     .bind(&client_allowed_ips)
+    .bind(&routed_subnets_csv)
     .bind(persistent_keepalive)
     .bind(&expires_at)
     .bind(&now)
     .bind(&now)
     .execute(&state.db)
     .await?;
+
+    if !group_ids.is_empty() {
+        db::set_peer_groups(&state.db, &id, &group_ids).await?;
+    }
 
     let created = db::get_peer_by_id(&state.db, &id)
         .await?
@@ -311,9 +418,13 @@ pub async fn create_peer(
         public_key: created.public_key.clone(),
         preshared_key: created.preshared_key.clone(),
         tunnel_ip: created.tunnel_ip.clone(),
+        routed_subnets: routed_subnets_vec.clone(),
         persistent_keepalive: created.persistent_keepalive as u16,
     };
     state.wg.upsert_peer(&iface.name, &wg_spec, &rendered).await?;
+    let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
+    state.wg.sync_routes(&iface.name, &active_subnets).await?;
+    firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
 
     db::insert_audit_log(
         &state.db,
@@ -323,6 +434,8 @@ pub async fn create_peer(
         serde_json::json!({
             "has_preshared_key": enable_psk,
             "expires_at": created.expires_at,
+            "routed_subnets": routed_subnets_vec,
+            "group_ids": group_ids,
         }),
     )
     .await?;
@@ -340,7 +453,13 @@ pub async fn create_peer(
         persistent_keepalive: created.persistent_keepalive,
     });
 
-    let dto = build_peer_with_runtime(&created, None, db::now_utc().timestamp());
+    let groups_map = build_peer_groups_map(&state.db).await?;
+    let dto = build_peer_with_runtime_and_groups(
+        &created,
+        None,
+        db::now_utc().timestamp(),
+        groups_map.get(&created.id).cloned().unwrap_or_default(),
+    );
     Ok((
         StatusCode::CREATED,
         Json(PeerProvisioningResponse {
@@ -365,6 +484,8 @@ pub struct UpdatePeerRequest {
     pub alias: Option<String>,
     pub remark: Option<String>,
     pub client_allowed_ips: Option<String>,
+    pub routed_subnets: Option<Vec<String>>,
+    pub group_ids: Option<Vec<String>>,
     pub persistent_keepalive: Option<i64>,
     pub enabled: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -431,6 +552,26 @@ pub async fn update_peer(
     }
 
     let iface = db::get_interface(&state.db).await?;
+    let routed_subnets_csv = match req.routed_subnets {
+        Some(raw) => {
+            let all_peers = db::list_peers(&state.db).await?;
+            let other_subnets: Vec<String> = all_peers
+                .iter()
+                .filter(|p| p.id != id)
+                .flat_map(|p| ipam::parse_routed_subnets_csv(&p.routed_subnets))
+                .collect();
+            let validated =
+                ipam::validate_routed_subnets(&iface.address_cidr, &raw, &other_subnets)?;
+            validated.join(", ")
+        }
+        None => existing.routed_subnets.clone(),
+    };
+
+    let group_ids_opt = match req.group_ids {
+        Some(raw) => Some(validate_group_ids(&state.db, &raw).await?),
+        None => None,
+    };
+
     let disabling = existing.enabled && !enabled;
     if disabling && iface.configured {
         if let Err(err) = peer_traffic::sync_peer_traffic_counters(
@@ -451,11 +592,12 @@ pub async fn update_peer(
     let now = db::format_utc(now_dt);
     if enabled {
         sqlx::query(
-            "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, persistent_keepalive = ?, enabled = ?, expires_at = ?, updated_at = ? WHERE id = ?",
+            "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, routed_subnets = ?, persistent_keepalive = ?, enabled = ?, expires_at = ?, updated_at = ? WHERE id = ?",
         )
         .bind(&alias)
         .bind(&remark)
         .bind(&client_allowed_ips)
+        .bind(&routed_subnets_csv)
         .bind(persistent_keepalive)
         .bind(enabled)
         .bind(&expires_at)
@@ -465,11 +607,12 @@ pub async fn update_peer(
         .await?;
     } else {
         sqlx::query(
-            "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, persistent_keepalive = ?, enabled = ?, expires_at = ?, last_kernel_rx_bytes = 0, last_kernel_tx_bytes = 0, updated_at = ? WHERE id = ?",
+            "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, routed_subnets = ?, persistent_keepalive = ?, enabled = ?, expires_at = ?, last_kernel_rx_bytes = 0, last_kernel_tx_bytes = 0, updated_at = ? WHERE id = ?",
         )
         .bind(&alias)
         .bind(&remark)
         .bind(&client_allowed_ips)
+        .bind(&routed_subnets_csv)
         .bind(persistent_keepalive)
         .bind(enabled)
         .bind(&expires_at)
@@ -477,6 +620,10 @@ pub async fn update_peer(
         .bind(&id)
         .execute(&state.db)
         .await?;
+    }
+
+    if let Some(ref gids) = group_ids_opt {
+        db::set_peer_groups(&state.db, &id, gids).await?;
     }
 
     let updated = db::get_peer_by_id(&state.db, &id)
@@ -491,6 +638,7 @@ pub async fn update_peer(
                 public_key: updated.public_key.clone(),
                 preshared_key: updated.preshared_key.clone(),
                 tunnel_ip: updated.tunnel_ip.clone(),
+                routed_subnets: ipam::parse_routed_subnets_csv(&updated.routed_subnets),
                 persistent_keepalive: updated.persistent_keepalive as u16,
             };
             state.wg.upsert_peer(&iface.name, &spec, &rendered).await?;
@@ -500,6 +648,8 @@ pub async fn update_peer(
                 .remove_peer(&iface.name, &updated.public_key, &rendered)
                 .await?;
         }
+        let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
+        state.wg.sync_routes(&iface.name, &active_subnets).await?;
         let _ = peers_to_wg_specs(&enabled_peers);
     }
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
@@ -513,6 +663,7 @@ pub async fn update_peer(
             "enabled": updated.enabled,
             "persistent_keepalive": updated.persistent_keepalive,
             "client_allowed_ips": updated.client_allowed_ips,
+            "routed_subnets": ipam::parse_routed_subnets_csv(&updated.routed_subnets),
             "expires_at": updated.expires_at,
         }),
     )
@@ -523,10 +674,12 @@ pub async fn update_peer(
     } else {
         Default::default()
     };
-    let dto = build_peer_with_runtime(
+    let groups_map = build_peer_groups_map(&state.db).await?;
+    let dto = build_peer_with_runtime_and_groups(
         &updated,
         runtime_map.get(&updated.public_key),
         db::now_utc().timestamp(),
+        groups_map.get(&updated.id).cloned().unwrap_or_default(),
     );
     Ok(Json(dto))
 }
@@ -617,6 +770,7 @@ pub async fn rotate_keys(
             public_key: updated.public_key.clone(),
             preshared_key: updated.preshared_key.clone(),
             tunnel_ip: updated.tunnel_ip.clone(),
+            routed_subnets: ipam::parse_routed_subnets_csv(&updated.routed_subnets),
             persistent_keepalive: updated.persistent_keepalive as u16,
         };
         state.wg.upsert_peer(&iface.name, &spec, &rendered).await?;
@@ -644,7 +798,13 @@ pub async fn rotate_keys(
         persistent_keepalive: updated.persistent_keepalive,
     });
 
-    let dto = build_peer_with_runtime(&updated, None, db::now_utc().timestamp());
+    let groups_map = build_peer_groups_map(&state.db).await?;
+    let dto = build_peer_with_runtime_and_groups(
+        &updated,
+        None,
+        db::now_utc().timestamp(),
+        groups_map.get(&updated.id).cloned().unwrap_or_default(),
+    );
     Ok(Json(PeerProvisioningResponse {
         peer: dto,
         provisioning: ProvisioningDto {
@@ -676,6 +836,8 @@ pub async fn delete_peer(
             .wg
             .remove_peer(&iface.name, &existing.public_key, &rendered)
             .await?;
+        let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
+        state.wg.sync_routes(&iface.name, &active_subnets).await?;
     }
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
 

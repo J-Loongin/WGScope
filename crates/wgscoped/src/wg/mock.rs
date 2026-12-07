@@ -12,6 +12,7 @@ struct MockState {
     listen_port: u16,
     address_cidr: String,
     peers: HashMap<String, WgPeerSpec>,
+    routes: Vec<String>,
     stats: HashMap<String, PeerRuntimeStats>,
     last_conf: String,
 }
@@ -34,6 +35,14 @@ impl MockWireGuardDriver {
         self.state.lock().unwrap().peers.keys().cloned().collect()
     }
 
+    pub fn active_routes(&self) -> Vec<String> {
+        self.state.lock().unwrap().routes.clone()
+    }
+
+    pub fn peer_spec(&self, public_key: &str) -> Option<WgPeerSpec> {
+        self.state.lock().unwrap().peers.get(public_key).cloned()
+    }
+
     pub fn set_mock_peer_stats(&self, public_key: &str, stats: PeerRuntimeStats) {
         self.state
             .lock()
@@ -46,6 +55,7 @@ impl MockWireGuardDriver {
         let mut state = self.state.lock().unwrap();
         state.up = false;
         state.peers.clear();
+        state.routes.clear();
         state.stats.clear();
     }
 }
@@ -124,6 +134,12 @@ impl WireGuardDriver for MockWireGuardDriver {
         state.peers.remove(public_key);
         state.stats.remove(public_key);
         state.last_conf = rendered_conf.to_string();
+        Ok(())
+    }
+
+    async fn sync_routes(&self, _ifname: &str, subnets: &[String]) -> Result<(), AppError> {
+        let mut state = self.state.lock().unwrap();
+        state.routes = subnets.to_vec();
         Ok(())
     }
 

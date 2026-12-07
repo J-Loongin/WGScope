@@ -2,6 +2,7 @@ pub mod acls;
 pub mod aliases;
 pub mod audit;
 pub mod flows;
+pub mod groups;
 pub mod health;
 pub mod interface;
 pub mod overview;
@@ -57,9 +58,15 @@ pub fn api_router() -> Router<AppState> {
         )
         .route("/aliases/{ip}", delete(aliases::delete_alias))
         .route("/acls", get(acls::list_acls).post(acls::create_acl))
+        .route("/acls/drops", get(acls::list_drops).delete(acls::clear_drops))
         .route(
             "/acls/{id}",
             patch(acls::update_acl).delete(acls::delete_acl),
+        )
+        .route("/groups", get(groups::list_groups).post(groups::create_group))
+        .route(
+            "/groups/{id}",
+            patch(groups::update_group).delete(groups::delete_group),
         )
         .fallback(api_not_found)
 }

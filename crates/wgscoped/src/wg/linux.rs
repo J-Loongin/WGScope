@@ -46,7 +46,18 @@ impl LinuxWireGuardDriver {
             .tunnel_ip
             .parse()
             .map_err(|e| Self::map_wg_err("Invalid peer tunnel_ip", e))?;
-        peer.set_allowed_ips(vec![allowed_ip]);
+        let mut allowed_ips = vec![allowed_ip];
+        for subnet in &spec.routed_subnets {
+            let trimmed = subnet.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let mask: IpAddrMask = trimmed
+                .parse()
+                .map_err(|e| Self::map_wg_err("Invalid peer routed_subnet", e))?;
+            allowed_ips.push(mask);
+        }
+        peer.set_allowed_ips(allowed_ips);
         if spec.persistent_keepalive > 0 {
             peer.persistent_keepalive_interval = Some(spec.persistent_keepalive);
         }
@@ -341,6 +352,68 @@ impl WireGuardDriver for LinuxWireGuardDriver {
         }
 
         self.write_conf_0600(rendered_conf).await?;
+        Ok(())
+    }
+
+    async fn sync_routes(&self, ifname: &str, subnets: &[String]) -> Result<(), AppError> {
+        use std::collections::BTreeSet;
+
+        let link_check = Command::new("ip")
+            .args(["link", "show", "dev", ifname])
+            .output()
+            .await
+            .map_err(|e| AppError::internal(format!("Failed to check interface {ifname}: {e}")))?;
+        if !link_check.status.success() {
+            tracing::warn!(interface = %ifname, "Interface not present; skipping kernel route sync");
+            return Ok(());
+        }
+
+        let desired: BTreeSet<String> = subnets
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let existing_out = Command::new("ip")
+            .args(["-4", "route", "show", "dev", ifname, "proto", "199"])
+            .output()
+            .await
+            .map_err(|e| AppError::internal(format!("Failed to list kernel routes: {e}")))?;
+
+        let existing_stdout = String::from_utf8_lossy(&existing_out.stdout);
+        for line in existing_stdout.lines() {
+            if let Some(cidr) = line.split_whitespace().next() {
+                if !desired.contains(cidr) {
+                    let del = Command::new("ip")
+                        .args(["-4", "route", "del", cidr, "dev", ifname, "proto", "199"])
+                        .output()
+                        .await
+                        .map_err(|e| {
+                            AppError::internal(format!("Failed to delete route {cidr}: {e}"))
+                        })?;
+                    if !del.status.success() {
+                        let stderr = String::from_utf8_lossy(&del.stderr);
+                        tracing::warn!(route = %cidr, stderr = %stderr.trim(), "Failed to remove stale subnet route");
+                    }
+                }
+            }
+        }
+
+        for cidr in &desired {
+            let add = Command::new("ip")
+                .args(["-4", "route", "replace", cidr, "dev", ifname, "proto", "199"])
+                .output()
+                .await
+                .map_err(|e| AppError::internal(format!("Failed to add route {cidr}: {e}")))?;
+            if !add.status.success() {
+                let stderr = String::from_utf8_lossy(&add.stderr);
+                return Err(AppError::internal(format!(
+                    "Failed to install route {cidr} dev {ifname}: {}",
+                    stderr.trim()
+                )));
+            }
+        }
+
         Ok(())
     }
 

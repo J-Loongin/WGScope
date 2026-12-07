@@ -21,6 +21,9 @@ pub struct OverviewInterface {
     pub public_key: Option<String>,
     pub nft_isolate_clients: bool,
     pub nft_active: bool,
+    pub nat_enabled: bool,
+    pub nat_active: bool,
+    pub ip_forward_enabled: bool,
 }
 
 #[derive(Serialize)]
@@ -52,6 +55,8 @@ pub async fn get_overview(
         InterfaceLinkState::Unconfigured
     };
     let nft_active = state.firewall.is_isolation_active().await?;
+    let nat_active = state.firewall.is_nat_active().await?;
+    let ip_forward_enabled = state.firewall.is_ip_forward_enabled().await?;
     let peers = db::list_peers(&state.db).await?;
     let runtime_map = if iface.configured {
         state.wg.peer_stats(&iface.name).await?
@@ -93,6 +98,9 @@ pub async fn get_overview(
             public_key: iface.public_key,
             nft_isolate_clients: iface.nft_isolate_clients,
             nft_active,
+            nat_enabled: iface.nat_enabled,
+            nat_active,
+            ip_forward_enabled,
         }
     } else {
         OverviewInterface {
@@ -105,6 +113,9 @@ pub async fn get_overview(
             public_key: None,
             nft_isolate_clients: iface.nft_isolate_clients,
             nft_active,
+            nat_enabled: iface.nat_enabled,
+            nat_active,
+            ip_forward_enabled,
         }
     };
 

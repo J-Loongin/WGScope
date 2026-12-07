@@ -2,483 +2,977 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   ArrowRight,
-  CheckCircle2,
+  Check,
   Edit3,
+  Flame,
+  Layers,
   Plus,
   RefreshCw,
+  Search,
+  Shield,
   ShieldAlert,
   ShieldCheck,
-  ShieldOff,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ApiError, api } from "../api/client.ts";
 import type {
+  AclEndpointType,
   AclProtocol,
-  PeerAclListResponse,
+  FirewallDropCounter,
+  FirewallDropRecord,
+  FlowProtoFilter,
   PeerAclView,
+  PeerGroupView,
   PeerWithRuntime,
 } from "../api/types.ts";
+import { formatBytes, formatDateTime, formatRelativeTime } from "../utils/format.ts";
 import { SelectDropdown, type SelectOption } from "./SelectDropdown.tsx";
-
-const ACL_PROTO_OPTIONS: SelectOption[] = [
-  { value: "any", label: "Any", sublabel: "All protocols" },
-  { value: "tcp", label: "TCP", sublabel: "L4 TCP" },
-  { value: "udp", label: "UDP", sublabel: "L4 UDP" },
-  { value: "icmp", label: "ICMP", sublabel: "Ping / Control" },
-];
-
-const PORT_PRESETS: { port: number; label: string }[] = [
-  { port: 22, label: "22 SSH" },
-  { port: 80, label: "80 HTTP" },
-  { port: 443, label: "443 HTTPS" },
-  { port: 3306, label: "3306 MySQL" },
-  { port: 5432, label: "5432 PG" },
-];
-
-function formatAclProtoPort(proto: AclProtocol, dstPort: number | null): string {
-  const upper = proto.toUpperCase();
-  if (proto === "tcp" || proto === "udp") {
-    return dstPort !== null ? `${upper}:${dstPort}` : `${upper}:*`;
-  }
-  return upper;
-}
-
-function aclProtoBadgeClass(proto: AclProtocol): string {
-  if (proto === "tcp") {
-    return "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300";
-  }
-  if (proto === "udp") {
-    return "border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300";
-  }
-  if (proto === "icmp") {
-    return "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300";
-  }
-  return "border-subtle bg-surface-subtle text-secondary";
-}
-
-function parseDstPort(
-  proto: AclProtocol,
-  rawPort: string,
-): { valid: boolean; value: number | null; error?: string } {
-  if (proto !== "tcp" && proto !== "udp") {
-    return { valid: true, value: null };
-  }
-  const trimmed = rawPort.trim();
-  if (!trimmed) {
-    return { valid: true, value: null };
-  }
-  if (!/^\d+$/.test(trimmed)) {
-    return { valid: false, value: null, error: "Destination port must be an integer (1–65535)." };
-  }
-  const parsed = Number.parseInt(trimmed, 10);
-  if (parsed < 1 || parsed > 65535) {
-    return { valid: false, value: null, error: "Destination port must be between 1 and 65535." };
-  }
-  return { valid: true, value: parsed };
-}
 
 interface AclsPageProps {
   onNavigateToInterface: () => void;
 }
 
+type AclsTab = "rules" | "groups" | "drops";
+
+interface AclDraft {
+  srcType: AclEndpointType;
+  srcId: string;
+  dstType: AclEndpointType;
+  dstId: string;
+  proto: AclProtocol;
+  dstPort: string;
+  bidirectional: boolean;
+  remark: string;
+}
+
+const PROTOCOL_OPTIONS: SelectOption[] = [
+  { value: "any", label: "ANY (All L3/L4)", sublabel: "TCP, UDP, ICMP and all IP protocols" },
+  { value: "tcp", label: "TCP", sublabel: "Optional destination port" },
+  { value: "udp", label: "UDP", sublabel: "Optional destination port" },
+  { value: "icmp", label: "ICMP", sublabel: "Ping / diagnostic traffic" },
+];
+
+const DROP_PROTO_OPTIONS: SelectOption[] = [
+  { value: "all", label: "All protocols" },
+  { value: "TCP", label: "TCP" },
+  { value: "UDP", label: "UDP" },
+  { value: "ICMP", label: "ICMP" },
+];
+
+const PORT_PRESETS = [
+  { port: "22", label: "22 · SSH", proto: "tcp" as AclProtocol },
+  { port: "53", label: "53 · DNS", proto: "udp" as AclProtocol },
+  { port: "80", label: "80 · HTTP", proto: "tcp" as AclProtocol },
+  { port: "443", label: "443 · HTTPS", proto: "tcp" as AclProtocol },
+  { port: "3389", label: "3389 · RDP", proto: "tcp" as AclProtocol },
+  { port: "5432", label: "5432 · PG", proto: "tcp" as AclProtocol },
+];
+
+function normalizeDropProto(proto: string): AclProtocol {
+  const upper = proto.trim().toUpperCase();
+  if (upper === "TCP") return "tcp";
+  if (upper === "UDP") return "udp";
+  if (upper === "ICMP") return "icmp";
+  return "any";
+}
+
+function formatRuleProtoBadge(proto: AclProtocol, dstPort: number | null): string {
+  const upper = proto.toUpperCase();
+  if ((proto === "tcp" || proto === "udp") && dstPort !== null) {
+    return `${upper} :${dstPort}`;
+  }
+  return upper;
+}
+
+function endpointBadgeClass(type: AclEndpointType): string {
+  if (type === "group") {
+    return "border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-300";
+  }
+  return "border-strong bg-surface-subtle text-secondary";
+}
+
+function dropProtoBadgeClass(proto: string): string {
+  switch (proto.toUpperCase()) {
+    case "TCP":
+      return "border-sky-500/25 bg-sky-500/10 text-sky-600 dark:text-sky-300";
+    case "UDP":
+      return "border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-300";
+    case "ICMP":
+      return "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300";
+    default:
+      return "border-strong bg-surface-subtle text-secondary";
+  }
+}
+
 export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
-  const [aclData, setAclData] = useState<PeerAclListResponse | null>(null);
+  const [activeTab, setActiveTab] = useState<AclsTab>("rules");
+
+  const [rules, setRules] = useState<PeerAclView[]>([]);
+  const [groups, setGroups] = useState<PeerGroupView[]>([]);
   const [peers, setPeers] = useState<PeerWithRuntime[]>([]);
+  const [isolateClients, setIsolateClients] = useState(false);
+  const [nftActive, setNftActive] = useState(false);
+  const [ipForwardEnabled, setIpForwardEnabled] = useState(false);
+
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [bannerMsg, setBannerMsg] = useState<string | null>(null);
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [editingAcl, setEditingAcl] = useState<PeerAclView | null>(null);
-  const [deletingAcl, setDeletingAcl] = useState<PeerAclView | null>(null);
+  const [drops, setDrops] = useState<FirewallDropRecord[]>([]);
+  const [dropsTotal, setDropsTotal] = useState(0);
+  const [dropsCounter, setDropsCounter] = useState<FirewallDropCounter>({ packets: 0, bytes: 0 });
+  const [dropsLoggingActive, setDropsLoggingActive] = useState(false);
+  const [dropProtoFilter, setDropProtoFilter] = useState<FlowProtoFilter>("all");
+  const [dropSearch, setDropSearch] = useState("");
+  const [dropOffset, setDropOffset] = useState(0);
+  const [dropsLoading, setDropsLoading] = useState(false);
+  const [clearingDrops, setClearingDrops] = useState(false);
 
-  const loadData = useCallback(async (isManual = false) => {
-    if (isManual) {
-      setRefreshing(true);
-    }
+  const [createDraft, setCreateDraft] = useState<AclDraft | null>(null);
+  const [editingRule, setEditingRule] = useState<PeerAclView | null>(null);
+  const [deletingRule, setDeletingRule] = useState<PeerAclView | null>(null);
+  const [togglingRuleId, setTogglingRuleId] = useState<string | null>(null);
+
+  const [groupModalState, setGroupModalState] = useState<
+    { mode: "create" } | { mode: "edit"; group: PeerGroupView } | null
+  >(null);
+  const [deletingGroup, setDeletingGroup] = useState<PeerGroupView | null>(null);
+
+  const loadCore = useCallback(async () => {
+    setError(null);
     try {
-      const [aclsRes, peersRes] = await Promise.all([api.listAcls(), api.listPeers("", "all")]);
-      setAclData(aclsRes);
-      setPeers(peersRes.items);
-      setError(null);
+      const [aclRes, groupRes, peerRes] = await Promise.all([
+        api.listAcls(),
+        api.listGroups(),
+        api.listPeers("", "all"),
+      ]);
+      setRules(aclRes.items);
+      setIsolateClients(aclRes.nft_isolate_clients);
+      setNftActive(aclRes.nft_active);
+      setIpForwardEnabled(aclRes.ip_forward_enabled);
+      setGroups(groupRes.items);
+      setPeers(peerRes.items);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(`${err.message} (${err.code})`);
-      } else {
-        setError("Failed to load peer-to-peer ACL rules.");
-      }
+      setError(err instanceof Error ? err.message : "Failed to load firewall data");
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => {
-    void loadData(false);
-  }, [loadData]);
+  const loadDrops = useCallback(async () => {
+    setDropsLoading(true);
+    try {
+      const res = await api.listDrops({
+        proto: dropProtoFilter,
+        q: dropSearch,
+        limit: 50,
+        offset: dropOffset,
+      });
+      setDrops(res.items);
+      setDropsTotal(res.total);
+      setDropsCounter(res.counter);
+      setDropsLoggingActive(res.logging_active);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load blocked traffic");
+    } finally {
+      setDropsLoading(false);
+    }
+  }, [dropProtoFilter, dropSearch, dropOffset]);
 
-  async function handleToggleEnabled(acl: PeerAclView) {
-    setTogglingId(acl.id);
+  useEffect(() => {
+    void loadCore();
+  }, [loadCore]);
+
+  useEffect(() => {
+    void loadDrops();
+  }, [loadDrops]);
+
+  const handleToggleRule = async (rule: PeerAclView) => {
+    setTogglingRuleId(rule.id);
     setError(null);
     try {
-      const updated = await api.updateAcl(acl.id, { enabled: !acl.enabled });
-      setAclData((prev) =>
-        prev
-          ? {
-              ...prev,
-              items: prev.items.map((item) => (item.id === updated.id ? updated : item)),
-            }
-          : prev,
-      );
+      await api.updateAcl(rule.id, { enabled: !rule.enabled });
+      await loadCore();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(`${err.message} (${err.code})`);
-      } else {
-        setError("Failed to toggle ACL rule.");
-      }
+      setError(err instanceof Error ? err.message : "Failed to update ACL rule");
     } finally {
-      setTogglingId(null);
+      setTogglingRuleId(null);
     }
-  }
+  };
 
-  const items = aclData?.items ?? [];
-  const hasEnabledRules = items.some((rule) => rule.enabled);
-  const showIpForwardWarning = aclData !== null && !aclData.ip_forward_enabled && hasEnabledRules;
-  const showIsolationOffWarning = aclData !== null && !aclData.nft_isolate_clients;
+  const handleClearDrops = async () => {
+    setClearingDrops(true);
+    setError(null);
+    try {
+      await api.clearDrops();
+      setDropOffset(0);
+      await loadDrops();
+      setBannerMsg("Blocked traffic audit log cleared.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to clear blocked traffic");
+    } finally {
+      setClearingDrops(false);
+    }
+  };
+
+  const openBlankCreateRule = () => {
+    setCreateDraft({
+      srcType: peers.length > 0 ? "peer" : "group",
+      srcId: peers[0]?.id ?? groups[0]?.id ?? "",
+      dstType: peers.length > 1 ? "peer" : groups.length > 0 ? "group" : "peer",
+      dstId: peers[1]?.id ?? groups[0]?.id ?? peers[0]?.id ?? "",
+      proto: "any",
+      dstPort: "",
+      bidirectional: true,
+      remark: "",
+    });
+  };
+
+  const openAllowFromDrop = (row: FirewallDropRecord) => {
+    if (!row.src_peer_id || !row.dst_peer_id || row.src_peer_id === row.dst_peer_id) {
+      return;
+    }
+    const normalizedProto = normalizeDropProto(row.proto);
+    const supportsPort = normalizedProto === "tcp" || normalizedProto === "udp";
+    setCreateDraft({
+      srcType: "peer",
+      srcId: row.src_peer_id,
+      dstType: "peer",
+      dstId: row.dst_peer_id,
+      proto: normalizedProto,
+      dstPort: supportsPort && row.dst_port > 0 ? String(row.dst_port) : "",
+      bidirectional: false,
+      remark: `Allow from drop audit (${row.src_alias || row.src_ip} -> ${row.dst_alias || row.dst_ip})`,
+    });
+  };
+
+  const activeExpandedPairs = useMemo(
+    () =>
+      rules.reduce(
+        (sum, r) => (r.active_in_firewall ? sum + Math.max(0, r.expanded_pair_count) : sum),
+        0,
+      ),
+    [rules],
+  );
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-primary">Access Control</h1>
-          <p className="mt-0.5 text-[13px] text-secondary">
-            Peer-to-peer whitelist rules enforced via nftables{" "}
-            <span className="font-mono text-primary">allowed_peer_pairs</span> and L4 port sets.
+          <h1 className="text-xl font-semibold text-primary">Firewall & ACLs</h1>
+          <p className="mt-1 text-sm text-secondary">
+            Manage peer & group whitelist rules, peer groups, and inspect dropped packet audit logs.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => void loadData(true)}
-            disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-2 text-xs font-medium text-secondary shadow-xs transition hover:border-strong hover:bg-surface-hover hover:text-primary disabled:opacity-50 dark:shadow-none"
+            onClick={() => {
+              void loadCore();
+              void loadDrops();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-strong bg-surface-subtle px-3 py-2 text-xs font-medium text-primary transition hover:bg-surface-hover"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            <RefreshCw className="h-3.5 w-3.5" />
             Refresh
           </button>
-
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-500"
+            onClick={() => setGroupModalState({ mode: "create" })}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-strong bg-surface-subtle px-3.5 py-2 text-xs font-medium text-primary transition hover:bg-surface-hover"
           >
-            <Plus className="h-4 w-4" />
+            <Users className="h-3.5 w-3.5 text-sky-500" />
+            New Group
+          </button>
+          <button
+            type="button"
+            onClick={openBlankCreateRule}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-sky-400"
+          >
+            <Plus className="h-3.5 w-3.5" />
             Add ACL Rule
           </button>
         </div>
       </div>
 
-      {/* Status Header */}
-      {aclData && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-subtle bg-surface px-5 py-4 shadow-xs dark:shadow-none">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-secondary">nftables Client Isolation:</span>
-              {aclData.nft_isolate_clients ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  Enabled
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
-                  <ShieldOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                  Disabled
-                </span>
-              )}
-            </div>
-
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 font-mono text-[11px] font-medium text-secondary">
-              nft_active: {aclData.nft_active ? "true" : "false"}
-            </span>
-
+      {/* Status Summary Cards */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>nftables Isolation</span>
+            <Shield className="h-4 w-4 text-sky-500" />
+          </div>
+          <div className="mt-2 flex items-center gap-2">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
-                aclData.ip_forward_enabled
-                  ? "border-subtle bg-surface-subtle text-secondary"
-                  : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                nftActive
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                  : "border-strong bg-surface-subtle text-secondary"
               }`}
             >
-              ip_forward: {aclData.ip_forward_enabled ? "1" : "0"}
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  nftActive ? "bg-emerald-500" : "bg-zinc-400"
+                }`}
+              />
+              {nftActive ? "Enforcing" : isolateClients ? "Pending sync" : "Disabled"}
             </span>
           </div>
-
-          <span className="font-mono text-xs text-secondary">
-            {items.length} {items.length === 1 ? "rule" : "rules"} (
-            {items.filter((r) => r.active_in_firewall).length} active)
-          </span>
         </div>
-      )}
 
-      {/* Warning Banners */}
-      {showIpForwardWarning && (
-        <div className="flex items-start gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-800 dark:text-amber-200">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-          <div>
-            <p className="font-semibold text-amber-900 dark:text-amber-100">
-              IPv4 forwarding is disabled on the host (
-              <span className="font-mono">ip_forward=0</span>)
-            </p>
-            <p className="mt-1 opacity-90">
-              Enabled ACL rules exist, but Linux will drop forwarded packets between WireGuard peers
-              until <span className="font-mono font-semibold">net.ipv4.ip_forward=1</span> is
-              enabled on the server.
-            </p>
+        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>IPv4 Forwarding</span>
+            <Layers className="h-4 w-4 text-emerald-500" />
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                ipForwardEnabled
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                  : "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-300"
+              }`}
+            >
+              {ipForwardEnabled ? "Enabled (ip_forward=1)" : "Disabled (ip_forward=0)"}
+            </span>
           </div>
         </div>
-      )}
 
-      {showIsolationOffWarning && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-800 dark:text-amber-200">
-          <div className="flex items-start gap-3">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-            <div>
-              <p className="font-semibold text-amber-900 dark:text-amber-100">
-                Default client isolation is currently Disabled
+        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Active Rule Expansion</span>
+            <ShieldCheck className="h-4 w-4 text-sky-500" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-lg font-semibold text-primary">{rules.length}</span>
+            <span className="text-xs text-secondary">
+              rules · {activeExpandedPairs} live CIDR pairs · {groups.length} groups
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Kernel Drop Counter</span>
+            <Flame className="h-4 w-4 text-rose-500" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-lg font-semibold text-primary">
+              {dropsCounter.packets.toLocaleString()}
+            </span>
+            <span className="text-xs text-secondary">pkts · {formatBytes(dropsCounter.bytes)}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Warning banners */}
+      {(!isolateClients || !ipForwardEnabled) && (
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm sm:flex-row sm:items-center">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+            <div className="text-xs text-primary">
+              <p className="font-semibold">
+                {!ipForwardEnabled
+                  ? "Kernel IPv4 forwarding is disabled — inter-peer and subnet routing will not pass."
+                  : "Client isolation is disabled — all peers can currently talk without whitelist checks."}
               </p>
-              <p className="mt-1 opacity-90">
-                Peers can already reach each other directly because{" "}
-                <span className="font-mono">nft_isolate_clients</span> is off. Enable client
-                isolation on the Interface page to enforce this whitelist.
+              <p className="mt-0.5 text-secondary">
+                Enable both Client Isolation (nftables) and IPv4 Forwarding in Interface Settings to
+                enforce whitelist ACLs and drop logging.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onNavigateToInterface}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-semibold text-primary transition hover:border-strong hover:bg-surface-hover"
+            className="shrink-0 rounded-lg border border-amber-500/40 bg-surface px-3 py-1.5 text-xs font-medium text-primary transition hover:bg-surface-hover"
           >
-            Interface Settings
-            <ArrowRight className="h-3.5 w-3.5" />
+            Open Interface Settings
           </button>
         </div>
       )}
 
       {error && (
-        <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-600 dark:text-rose-300">
           <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="text-muted hover:text-primary"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
-      {/* ACL Table */}
-      <div className="overflow-hidden rounded-xl border border-subtle bg-surface shadow-xs dark:shadow-none">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-subtle px-5 py-3.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-primary">
-            <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Peer Whitelist Rules</span>
-          </div>
-          <span className="text-[11px] text-muted">
-            Rules only enforce when isolation is enabled &amp; both peers are enabled
-          </span>
+      {bannerMsg && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-600 dark:text-emerald-300">
+          <span>{bannerMsg}</span>
+          <button
+            type="button"
+            onClick={() => setBannerMsg(null)}
+            className="text-muted hover:text-primary"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
+      )}
 
-        {loading ? (
-          <div className="flex h-48 items-center justify-center text-xs text-secondary">
-            Loading access control rules...
-          </div>
-        ) : items.length === 0 ? (
-          <div className="px-5 py-12 text-center">
-            <p className="text-sm font-medium text-primary">No peer ACL rules configured</p>
-            <p className="mt-1 text-xs text-muted">
-              When client isolation is active, peers are blocked from talking to each other unless
-              explicitly whitelisted here.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-subtle bg-surface-subtle text-[11px] uppercase tracking-wider text-muted">
-                  <th className="px-4 py-3 font-medium">Source ↔/→ Destination</th>
-                  <th className="px-4 py-3 font-medium">Protocol / Port</th>
-                  <th className="px-4 py-3 font-medium">Direction</th>
-                  <th className="px-4 py-3 font-medium">Firewall Status</th>
-                  <th className="px-4 py-3 font-medium">Enabled</th>
-                  <th className="px-4 py-3 font-medium">Remark</th>
-                  <th className="px-4 py-3 text-right font-medium">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-subtle">
-                {items.map((acl) => (
-                  <tr key={acl.id} className="transition hover:bg-surface-hover">
-                    <td className="px-4 py-3.5">
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <div>
-                          <div className="font-semibold text-primary">{acl.src_alias}</div>
-                          <div className="font-mono text-[11px] text-secondary">
-                            {acl.src_tunnel_ip}
-                          </div>
-                        </div>
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-subtle pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("rules")}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+            activeTab === "rules"
+              ? "bg-sky-500/15 text-sky-600 ring-1 ring-sky-500/30 dark:text-sky-300"
+              : "text-secondary hover:bg-surface-hover hover:text-primary"
+          }`}
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          Whitelist Rules
+          <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[11px] font-semibold text-primary">
+            {rules.length}
+          </span>
+        </button>
 
+        <button
+          type="button"
+          onClick={() => setActiveTab("groups")}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+            activeTab === "groups"
+              ? "bg-sky-500/15 text-sky-600 ring-1 ring-sky-500/30 dark:text-sky-300"
+              : "text-secondary hover:bg-surface-hover hover:text-primary"
+          }`}
+        >
+          <Users className="h-3.5 w-3.5" />
+          Peer Groups
+          <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[11px] font-semibold text-primary">
+            {groups.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("drops")}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+            activeTab === "drops"
+              ? "bg-rose-500/15 text-rose-600 ring-1 ring-rose-500/30 dark:text-rose-300"
+              : "text-secondary hover:bg-surface-hover hover:text-primary"
+          }`}
+        >
+          <ShieldAlert className="h-3.5 w-3.5" />
+          Blocked Traffic
+          <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[11px] font-semibold text-primary">
+            {dropsTotal}
+          </span>
+        </button>
+      </div>
+
+      {/* TAB 1: Whitelist Rules */}
+      {activeTab === "rules" && (
+        <div className="rounded-xl border border-subtle bg-surface shadow-sm">
+          {loading ? (
+            <div className="p-10 text-center text-sm text-secondary">Loading ACL rules...</div>
+          ) : rules.length === 0 ? (
+            <div className="flex flex-col items-center justify-center p-12 text-center">
+              <Shield className="h-10 w-10 text-muted" />
+              <h3 className="mt-3 text-sm font-semibold text-primary">
+                No ACL whitelist rules yet
+              </h3>
+              <p className="mt-1 max-w-md text-xs text-secondary">
+                Create a peer-to-peer, peer-to-group, or intra-group whitelist rule to permit
+                traffic while isolation is active.
+              </p>
+              <button
+                type="button"
+                onClick={openBlankCreateRule}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-sky-400"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add ACL Rule
+              </button>
+            </div>
+          ) : (
+            <div className="divide-y divide-subtle">
+              {rules.map((rule) => (
+                <div
+                  key={rule.id}
+                  className="flex flex-col justify-between gap-4 p-4 transition hover:bg-surface-subtle/50 lg:flex-row lg:items-center"
+                >
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Source Endpoint */}
+                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface-subtle px-2.5 py-1">
                         <span
-                          title={acl.bidirectional ? "Bidirectional" : "One-way"}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-subtle bg-surface-subtle text-secondary"
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${endpointBadgeClass(rule.src_type)}`}
                         >
-                          {acl.bidirectional ? (
-                            <ArrowLeftRight className="h-3.5 w-3.5" />
-                          ) : (
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          )}
+                          {rule.src_type}
                         </span>
-
-                        <div>
-                          <div className="font-semibold text-primary">{acl.dst_alias}</div>
-                          <div className="font-mono text-[11px] text-secondary">
-                            {acl.dst_tunnel_ip}
-                          </div>
-                        </div>
+                        <span className="text-xs font-medium text-primary">{rule.src_label}</span>
+                        {rule.src_sublabel && (
+                          <span className="font-mono text-[11px] text-muted">
+                            {rule.src_sublabel}
+                          </span>
+                        )}
                       </div>
-                    </td>
 
-                    <td className="whitespace-nowrap px-4 py-3.5">
                       <span
-                        className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${aclProtoBadgeClass(acl.proto)}`}
+                        className="text-muted"
+                        title={rule.bidirectional ? "Bidirectional" : "Unidirectional"}
                       >
-                        {formatAclProtoPort(acl.proto, acl.dst_port)}
-                      </span>
-                    </td>
-
-                    <td className="whitespace-nowrap px-4 py-3.5">
-                      <span className="inline-flex items-center gap-1 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 text-[11px] font-medium text-secondary">
-                        {acl.bidirectional ? (
-                          <>
-                            <ArrowLeftRight className="h-3 w-3" />
-                            Bidirectional
-                          </>
+                        {rule.bidirectional ? (
+                          <ArrowLeftRight className="h-3.5 w-3.5 text-sky-500" />
                         ) : (
-                          <>
-                            <ArrowRight className="h-3 w-3" />
-                            One-way
-                          </>
+                          <ArrowRight className="h-3.5 w-3.5 text-secondary" />
                         )}
                       </span>
-                    </td>
 
-                    <td className="whitespace-nowrap px-4 py-3.5">
-                      {acl.active_in_firewall ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                          <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                      {/* Destination Endpoint */}
+                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface-subtle px-2.5 py-1">
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${endpointBadgeClass(rule.dst_type)}`}
+                        >
+                          {rule.dst_type}
+                        </span>
+                        <span className="text-xs font-medium text-primary">{rule.dst_label}</span>
+                        {rule.dst_sublabel && (
+                          <span className="font-mono text-[11px] text-muted">
+                            {rule.dst_sublabel}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Protocol / Port */}
+                      <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-sky-600 dark:text-sky-300">
+                        {formatRuleProtoBadge(rule.proto, rule.dst_port)}
+                      </span>
+
+                      {/* Expansion count */}
+                      <span className="rounded-md border border-subtle bg-surface-subtle px-2 py-0.5 text-[11px] text-secondary">
+                        {rule.expanded_pair_count}{" "}
+                        {rule.expanded_pair_count === 1 ? "CIDR pair" : "CIDR pairs"}
+                      </span>
+
+                      {/* Firewall activation badge */}
+                      {!rule.enabled ? (
+                        <span className="rounded-full border border-strong bg-surface-subtle px-2 py-0.5 text-[11px] text-muted">
+                          Disabled
+                        </span>
+                      ) : rule.active_in_firewall ? (
+                        <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-300">
                           Active in nftables
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 text-[11px] font-medium text-muted">
-                          Inactive
+                        <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+                          Inactive (no active pairs)
                         </span>
                       )}
-                    </td>
+                    </div>
 
-                    <td className="whitespace-nowrap px-4 py-3.5">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={acl.enabled}
-                        aria-label={`Toggle ACL ${acl.src_alias} to ${acl.dst_alias}`}
-                        disabled={togglingId === acl.id}
-                        onClick={() => void handleToggleEnabled(acl)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
-                          acl.enabled ? "bg-emerald-600" : "bg-strong"
-                        }`}
-                      >
-                        <span
-                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                            acl.enabled ? "translate-x-4" : "translate-x-0"
-                          }`}
-                        />
-                      </button>
-                    </td>
+                    {rule.remark && <p className="text-xs text-secondary">{rule.remark}</p>}
+                  </div>
 
-                    <td className="max-w-[220px] truncate px-4 py-3.5 text-secondary">
-                      <span title={acl.remark}>{acl.remark || "—"}</span>
-                    </td>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={togglingRuleId === rule.id}
+                      onClick={() => void handleToggleRule(rule)}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                        rule.enabled
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-300"
+                          : "border-strong bg-surface-subtle text-secondary hover:bg-surface-hover hover:text-primary"
+                      }`}
+                    >
+                      {rule.enabled ? "Enabled" : "Disabled"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingRule(rule)}
+                      title="Edit ACL rule"
+                      className="rounded-lg border border-strong bg-surface-subtle p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingRule(rule)}
+                      title="Delete ACL rule"
+                      className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-600 transition hover:bg-rose-500/20 dark:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
-                    <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                      <div className="inline-flex items-center gap-2">
+      {/* TAB 2: Peer Groups */}
+      {activeTab === "groups" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-subtle bg-surface p-4 shadow-sm">
+            <div>
+              <h2 className="text-sm font-semibold text-primary">Reusable Security Groups</h2>
+              <p className="mt-0.5 text-xs text-secondary">
+                Assign peers to one or more groups. Group ACL rules automatically expand across all
+                enabled members and their advertised subnets.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setGroupModalState({ mode: "create" })}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-sky-400"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Create Group
+            </button>
+          </div>
+
+          {groups.length === 0 ? (
+            <div className="rounded-xl border border-subtle bg-surface p-12 text-center shadow-sm">
+              <Users className="mx-auto h-10 w-10 text-muted" />
+              <h3 className="mt-3 text-sm font-semibold text-primary">No peer groups defined</h3>
+              <p className="mt-1 text-xs text-secondary">
+                Create groups such as <span className="font-mono">engineering</span>,{" "}
+                <span className="font-mono">prod-db</span>, or{" "}
+                <span className="font-mono">edge-routers</span> to simplify policy management.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {groups.map((group) => (
+                <div
+                  key={group.id}
+                  className="flex flex-col justify-between rounded-xl border border-subtle bg-surface p-4 shadow-sm"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-xs font-semibold text-sky-600 dark:text-sky-300">
+                            {group.name}
+                          </span>
+                          <span className="text-xs text-muted">
+                            {group.member_count} {group.member_count === 1 ? "member" : "members"}
+                          </span>
+                        </div>
+                        {group.description && (
+                          <p className="mt-1.5 text-xs text-secondary">{group.description}</p>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setEditingAcl(acl)}
-                          title="Edit ACL rule"
-                          className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-secondary transition hover:border-strong hover:bg-surface-hover hover:text-primary"
+                          onClick={() => setGroupModalState({ mode: "edit", group })}
+                          title="Edit group"
+                          className="rounded-lg border border-strong bg-surface-subtle p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary"
                         >
-                          <Edit3 className="h-3 w-3" />
-                          Edit
+                          <Edit3 className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => setDeletingAcl(acl)}
-                          title="Delete ACL rule"
-                          aria-label={`Delete ACL ${acl.src_alias} to ${acl.dst_alias}`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-muted transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                          onClick={() => setDeletingGroup(group)}
+                          title="Delete group"
+                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-600 transition hover:bg-rose-500/20 dark:text-rose-300"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+                    </div>
 
-      {createOpen && (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {group.members.length === 0 ? (
+                        <span className="text-xs italic text-muted">No members assigned</span>
+                      ) : (
+                        group.members.map((member) => (
+                          <span
+                            key={member.peer_id}
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] ${
+                              member.enabled
+                                ? "border-subtle bg-surface-subtle text-primary"
+                                : "border-subtle bg-surface-subtle/40 text-muted line-through"
+                            }`}
+                          >
+                            <span>{member.alias}</span>
+                            <span className="font-mono text-[10px] text-muted">
+                              {member.tunnel_ip}
+                            </span>
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: Blocked Traffic */}
+      {activeTab === "drops" && (
+        <div className="space-y-4">
+          <div className="flex flex-col justify-between gap-3 rounded-xl border border-subtle bg-surface p-4 shadow-sm lg:flex-row lg:items-center">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+                  dropsLoggingActive
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                    : "border-strong bg-surface-subtle text-secondary"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    dropsLoggingActive ? "bg-emerald-500" : "bg-zinc-400"
+                  }`}
+                />
+                {dropsLoggingActive ? "WGSCOPE_DROP logging active" : "Drop logging inactive"}
+              </span>
+              <span className="text-xs text-secondary">
+                Kernel counter:{" "}
+                <strong className="text-primary">{dropsCounter.packets.toLocaleString()}</strong>{" "}
+                packets ({formatBytes(dropsCounter.bytes)})
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative min-w-[200px] flex-1 sm:w-56">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+                <input
+                  type="text"
+                  value={dropSearch}
+                  onChange={(e) => {
+                    setDropSearch(e.target.value);
+                    setDropOffset(0);
+                  }}
+                  placeholder="Filter IP, alias, port..."
+                  className="w-full rounded-lg border border-strong bg-input py-1.5 pl-8 pr-3 text-xs text-primary placeholder-muted focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="w-40">
+                <SelectDropdown
+                  value={dropProtoFilter}
+                  options={DROP_PROTO_OPTIONS}
+                  onChange={(val) => {
+                    setDropProtoFilter(val as FlowProtoFilter);
+                    setDropOffset(0);
+                  }}
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void loadDrops()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-strong bg-surface-subtle px-3 py-1.5 text-xs font-medium text-primary transition hover:bg-surface-hover"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${dropsLoading ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+
+              <button
+                type="button"
+                disabled={clearingDrops || dropsTotal === 0}
+                onClick={() => void handleClearDrops()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear Log
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-subtle bg-surface shadow-sm">
+            {dropsLoading && drops.length === 0 ? (
+              <div className="p-10 text-center text-sm text-secondary">
+                Loading dropped packet log...
+              </div>
+            ) : drops.length === 0 ? (
+              <div className="p-12 text-center">
+                <ShieldCheck className="mx-auto h-10 w-10 text-emerald-500/70" />
+                <h3 className="mt-3 text-sm font-semibold text-primary">
+                  No blocked packets recorded
+                </h3>
+                <p className="mt-1 text-xs text-secondary">
+                  Dropped packets matching <span className="font-mono">WGSCOPE_DROP</span> appear
+                  here every few seconds when client isolation is active.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-subtle bg-surface-subtle text-[11px] uppercase tracking-wider text-muted">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Time</th>
+                        <th className="px-4 py-3 font-medium">Source</th>
+                        <th className="px-4 py-3 font-medium">Destination</th>
+                        <th className="px-4 py-3 font-medium">Protocol</th>
+                        <th className="px-4 py-3 font-medium">Bytes</th>
+                        <th className="px-4 py-3 text-right font-medium">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-subtle">
+                      {drops.map((row) => {
+                        const canOneClickAllow =
+                          Boolean(row.src_peer_id && row.dst_peer_id) &&
+                          row.src_peer_id !== row.dst_peer_id;
+                        return (
+                          <tr key={row.id} className="transition hover:bg-surface-subtle/50">
+                            <td
+                              className="whitespace-nowrap px-4 py-3 text-secondary"
+                              title={formatDateTime(row.occurred_at)}
+                            >
+                              {formatRelativeTime(row.occurred_at)}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-medium text-primary">
+                                {row.src_alias || row.src_ip}
+                              </div>
+                              <div className="font-mono text-[11px] text-muted">
+                                {row.src_ip}
+                                {row.src_port > 0 ? `:${row.src_port}` : ""}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-medium text-primary">
+                                {row.dst_alias || row.dst_ip}
+                              </div>
+                              <div className="font-mono text-[11px] text-muted">
+                                {row.dst_ip}
+                                {row.dst_port > 0 ? `:${row.dst_port}` : ""}
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <span
+                                className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${dropProtoBadgeClass(row.proto)}`}
+                              >
+                                {row.proto}
+                                {row.dst_port > 0 ? ` :${row.dst_port}` : ""}
+                              </span>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 font-mono text-secondary">
+                              {formatBytes(row.packet_len)}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-right">
+                              {canOneClickAllow ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openAllowFromDrop(row)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-600 transition hover:bg-sky-500/20 dark:text-sky-300"
+                                >
+                                  <ShieldCheck className="h-3 w-3" />
+                                  Allow Rule
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-muted" title={row.reason}>
+                                  {row.in_iface || "wg0"} -&gt; {row.out_iface || "wg0"}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {dropsTotal > 50 && (
+                  <div className="flex items-center justify-between border-t border-subtle px-4 py-3 text-xs text-secondary">
+                    <span>
+                      Showing {dropOffset + 1}–{Math.min(dropOffset + drops.length, dropsTotal)} of{" "}
+                      {dropsTotal}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={dropOffset === 0}
+                        onClick={() => setDropOffset((prev) => Math.max(0, prev - 50))}
+                        className="rounded-lg border border-strong bg-surface-subtle px-2.5 py-1 text-primary transition hover:bg-surface-hover disabled:opacity-40"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        disabled={dropOffset + drops.length >= dropsTotal}
+                        onClick={() => setDropOffset((prev) => prev + 50)}
+                        className="rounded-lg border border-strong bg-surface-subtle px-2.5 py-1 text-primary transition hover:bg-surface-hover disabled:opacity-40"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modals */}
+      {createDraft && (
         <CreateAclModal
           peers={peers}
-          onClose={() => setCreateOpen(false)}
-          onCreated={() => {
-            setCreateOpen(false);
-            void loadData(false);
+          groups={groups}
+          initialDraft={createDraft}
+          onClose={() => setCreateDraft(null)}
+          onCreated={async () => {
+            setCreateDraft(null);
+            setBannerMsg("ACL whitelist rule created and synced.");
+            await loadCore();
           }}
         />
       )}
 
-      {editingAcl && (
+      {editingRule && (
         <EditAclModal
-          acl={editingAcl}
-          onClose={() => setEditingAcl(null)}
-          onUpdated={(updated) => {
-            setEditingAcl(null);
-            setAclData((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    items: prev.items.map((item) => (item.id === updated.id ? updated : item)),
-                  }
-                : prev,
-            );
+          rule={editingRule}
+          onClose={() => setEditingRule(null)}
+          onUpdated={async () => {
+            setEditingRule(null);
+            await loadCore();
           }}
         />
       )}
 
-      {deletingAcl && (
+      {deletingRule && (
         <DeleteAclModal
-          acl={deletingAcl}
-          onClose={() => setDeletingAcl(null)}
-          onDeleted={(deletedId) => {
-            setDeletingAcl(null);
-            setAclData((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    items: prev.items.filter((item) => item.id !== deletedId),
-                  }
-                : prev,
-            );
+          rule={deletingRule}
+          onClose={() => setDeletingRule(null)}
+          onDeleted={async () => {
+            setDeletingRule(null);
+            await loadCore();
+          }}
+        />
+      )}
+
+      {groupModalState && (
+        <GroupModal
+          peers={peers}
+          initialGroup={groupModalState.mode === "edit" ? groupModalState.group : null}
+          onClose={() => setGroupModalState(null)}
+          onSaved={async () => {
+            setGroupModalState(null);
+            await loadCore();
+          }}
+        />
+      )}
+
+      {deletingGroup && (
+        <DeleteGroupModal
+          group={deletingGroup}
+          onClose={() => setDeletingGroup(null)}
+          onDeleted={async () => {
+            setDeletingGroup(null);
+            await loadCore();
           }}
         />
       )}
@@ -486,311 +980,306 @@ export function AclsPage({ onNavigateToInterface }: AclsPageProps) {
   );
 }
 
-function CreateAclModal({
-  peers,
-  onClose,
-  onCreated,
-}: {
+interface CreateAclModalProps {
   peers: PeerWithRuntime[];
+  groups: PeerGroupView[];
+  initialDraft: AclDraft;
   onClose: () => void;
-  onCreated: () => void;
-}) {
-  const [srcPeerId, setSrcPeerId] = useState(peers[0]?.id ?? "");
-  const [dstPeerId, setDstPeerId] = useState(peers[1]?.id ?? "");
-  const [proto, setProto] = useState<AclProtocol>("any");
-  const [dstPort, setDstPort] = useState("");
-  const [bidirectional, setBidirectional] = useState(true);
-  const [bidirectionalTouched, setBidirectionalTouched] = useState(false);
-  const [remark, setRemark] = useState("");
+  onCreated: () => Promise<void>;
+}
+
+function CreateAclModal({ peers, groups, initialDraft, onClose, onCreated }: CreateAclModalProps) {
+  const [srcType, setSrcType] = useState<AclEndpointType>(initialDraft.srcType);
+  const [srcId, setSrcId] = useState(initialDraft.srcId);
+  const [dstType, setDstType] = useState<AclEndpointType>(initialDraft.dstType);
+  const [dstId, setDstId] = useState(initialDraft.dstId);
+  const [proto, setProto] = useState<AclProtocol>(initialDraft.proto);
+  const [dstPort, setDstPort] = useState(initialDraft.dstPort);
+  const [bidirectional, setBidirectional] = useState(initialDraft.bidirectional);
+  const [remark, setRemark] = useState(initialDraft.remark);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const srcOptions: SelectOption[] = peers.map((peer) => ({
-    value: peer.id,
-    label: peer.alias,
-    sublabel: peer.tunnel_ip,
-    badge: !peer.enabled ? "Disabled" : undefined,
-  }));
+  const peerOptions = useMemo<SelectOption[]>(
+    () =>
+      peers.map((p) => ({
+        value: p.id,
+        label: p.alias,
+        sublabel:
+          p.routed_subnets.length > 0
+            ? `${p.tunnel_ip} · +${p.routed_subnets.length} subnet(s)`
+            : p.tunnel_ip,
+        badge: p.enabled ? undefined : "Disabled",
+      })),
+    [peers],
+  );
 
-  const dstOptions: SelectOption[] = peers.map((peer) => ({
-    value: peer.id,
-    label: peer.alias,
-    sublabel: peer.tunnel_ip,
-    badge: peer.id === srcPeerId ? "Source" : !peer.enabled ? "Disabled" : undefined,
-    disabled: peer.id === srcPeerId,
-  }));
+  const groupOptions = useMemo<SelectOption[]>(
+    () =>
+      groups.map((g) => ({
+        value: g.id,
+        label: g.name,
+        sublabel: `${g.member_count} ${g.member_count === 1 ? "member" : "members"}`,
+      })),
+    [groups],
+  );
 
-  function handleSrcChange(nextSrcId: string) {
-    setSrcPeerId(nextSrcId);
-    if (nextSrcId === dstPeerId) {
-      const alt = peers.find((p) => p.id !== nextSrcId);
-      setDstPeerId(alt?.id ?? "");
+  const switchSrcType = (nextType: AclEndpointType) => {
+    setSrcType(nextType);
+    if (nextType === "peer") {
+      setSrcId(peers[0]?.id ?? "");
+    } else {
+      setSrcId(groups[0]?.id ?? "");
     }
-  }
+  };
 
-  function handleProtoChange(nextValue: string) {
-    const nextProto = nextValue as AclProtocol;
-    setProto(nextProto);
-    if (nextProto !== "tcp" && nextProto !== "udp") {
-      setDstPort("");
+  const switchDstType = (nextType: AclEndpointType) => {
+    setDstType(nextType);
+    if (nextType === "peer") {
+      setDstId(peers[1]?.id ?? peers[0]?.id ?? "");
+    } else {
+      setDstId(groups[0]?.id ?? "");
     }
-  }
+  };
 
-  function handlePortChange(nextPort: string) {
-    setDstPort(nextPort);
-    if (nextPort.trim() && !bidirectionalTouched) {
-      setBidirectional(false);
-    }
-  }
+  const supportsPort = proto === "tcp" || proto === "udp";
 
-  function handlePresetClick(port: number) {
-    setDstPort(String(port));
-    if (!bidirectionalTouched) {
-      setBidirectional(false);
-    }
-  }
-
-  async function handleSubmit(e: FormEvent) {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!srcPeerId || !dstPeerId) {
-      setError("Please select both a source peer and a destination peer.");
+    if (!srcId || !dstId) {
+      setError("Please select both a source and destination endpoint.");
       return;
     }
-    if (srcPeerId === dstPeerId) {
-      setError("Source peer and destination peer must be different.");
+    if (srcType === "peer" && dstType === "peer" && srcId === dstId) {
+      setError(
+        "Source and destination peers must be different. Use a Group to allow intra-group traffic.",
+      );
       return;
     }
 
-    const portResult = parseDstPort(proto, dstPort);
-    if (!portResult.valid) {
-      setError(portResult.error ?? "Invalid destination port.");
-      return;
+    let parsedPort: number | null = null;
+    if (supportsPort && dstPort.trim()) {
+      const n = Number(dstPort.trim());
+      if (!Number.isInteger(n) || n < 1 || n > 65535) {
+        setError("Destination port must be an integer between 1 and 65535.");
+        return;
+      }
+      parsedPort = n;
     }
 
     setSubmitting(true);
     try {
       await api.createAcl({
-        src_peer_id: srcPeerId,
-        dst_peer_id: dstPeerId,
+        src_type: srcType,
+        src_id: srcId,
+        dst_type: dstType,
+        dst_id: dstId,
         proto,
-        dst_port: portResult.value,
+        dst_port: supportsPort ? parsedPort : null,
         bidirectional,
         remark: remark.trim(),
       });
-      onCreated();
+      await onCreated();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(`${err.message} (${err.code})`);
-      } else {
-        setError("Failed to create ACL rule.");
-      }
+      setError(
+        err instanceof ApiError || err instanceof Error ? err.message : "Failed to create ACL rule",
+      );
     } finally {
       setSubmitting(false);
     }
-  }
-
-  const showPortInput = proto === "tcp" || proto === "udp";
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
-      <div className="w-full max-w-lg overflow-visible rounded-xl border border-strong bg-surface shadow-2xl">
-        <div className="flex items-center justify-between border-b border-subtle px-5 py-4">
-          <h3 className="text-base font-semibold text-primary">Create Peer ACL Rule</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close create ACL modal"
-            className="rounded-lg p-1 text-muted hover:bg-surface-hover hover:text-primary"
-          >
-            <X className="h-5 w-5" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-xl rounded-2xl border border-subtle bg-surface p-6 shadow-xl">
+        <div className="flex items-center justify-between border-b border-subtle pb-3">
+          <h3 className="text-base font-semibold text-primary">Create ACL Whitelist Rule</h3>
+          <button type="button" onClick={onClose} className="text-muted hover:text-primary">
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-5">
-          {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {peers.length < 2 && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-200">
-              At least two peers are required to create a peer-to-peer ACL rule.
-            </div>
-          )}
-
-          <div>
-            <label
-              htmlFor="acl-src-peer"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
-            >
-              Source Peer *
-            </label>
-            <SelectDropdown
-              id="acl-src-peer"
-              value={srcPeerId}
-              onChange={handleSrcChange}
-              options={srcOptions}
-              placeholder="Select source peer"
-              emptyText="No peers available"
-              disabled={peers.length === 0}
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="acl-dst-peer"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
-            >
-              Destination Peer *
-            </label>
-            <SelectDropdown
-              id="acl-dst-peer"
-              value={dstPeerId}
-              onChange={setDstPeerId}
-              options={dstOptions}
-              placeholder={
-                peers.length < 2 ? "Add a second peer to select target" : "Select destination peer"
-              }
-              emptyText="No peers available"
-              disabled={peers.length === 0}
-            />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="acl-proto"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
-              >
-                Protocol
-              </label>
-              <SelectDropdown
-                id="acl-proto"
-                value={proto}
-                onChange={handleProtoChange}
-                options={ACL_PROTO_OPTIONS}
-              />
-            </div>
-
-            {showPortInput && (
-              <div>
-                <label
-                  htmlFor="acl-dst-port"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
-                >
-                  Destination Port (Optional)
-                </label>
-                <input
-                  id="acl-dst-port"
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={dstPort}
-                  onChange={(e) => handlePortChange(e.target.value)}
-                  placeholder="All ports (*)"
-                  className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
-                />
-              </div>
-            )}
-          </div>
-
-          {showPortInput && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-muted">Presets:</span>
-              {PORT_PRESETS.map((preset) => {
-                const active = dstPort.trim() === String(preset.port);
-                return (
-                  <button
-                    key={preset.port}
-                    type="button"
-                    onClick={() => handlePresetClick(preset.port)}
-                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
-                      active
-                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                        : "border-subtle bg-surface-subtle text-secondary hover:border-strong hover:text-primary"
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-              {dstPort.trim() && (
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          {/* Source Selector */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-secondary">Source Endpoint</label>
+              <div className="inline-flex rounded-lg border border-subtle bg-surface-subtle p-0.5 text-[11px]">
                 <button
                   type="button"
-                  onClick={() => setDstPort("")}
-                  className="rounded-md border border-subtle bg-surface px-2 py-0.5 text-[11px] text-secondary hover:text-primary"
+                  onClick={() => switchSrcType("peer")}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                    srcType === "peer"
+                      ? "bg-surface text-primary shadow-xs"
+                      : "text-secondary hover:text-primary"
+                  }`}
                 >
-                  All ports
+                  Peer
                 </button>
-              )}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between rounded-lg border border-subtle bg-surface-subtle px-4 py-3">
-            <div>
-              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
-                <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                Bidirectional Access
+                <button
+                  type="button"
+                  onClick={() => switchSrcType("group")}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                    srcType === "group"
+                      ? "bg-surface text-primary shadow-xs"
+                      : "text-secondary hover:text-primary"
+                  }`}
+                >
+                  Group
+                </button>
               </div>
-              <p className="mt-0.5 text-[11px] text-secondary">
-                Allow traffic in both directions (Source ↔ Destination).
-              </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={bidirectional}
-              onClick={() => {
-                setBidirectionalTouched(true);
-                setBidirectional((v) => !v);
-              }}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                bidirectional ? "bg-emerald-600" : "bg-strong"
-              }`}
-            >
-              <span
-                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                  bidirectional ? "translate-x-5" : "translate-x-0"
-                }`}
-              />
-            </button>
+
+            <SelectDropdown
+              value={srcId}
+              options={srcType === "peer" ? peerOptions : groupOptions}
+              onChange={setSrcId}
+              placeholder={srcType === "peer" ? "Select source peer..." : "Select source group..."}
+              emptyText={srcType === "peer" ? "No peers available" : "No groups created yet"}
+            />
           </div>
 
+          {/* Destination Selector */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-secondary">Destination Endpoint</label>
+              <div className="inline-flex rounded-lg border border-subtle bg-surface-subtle p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => switchDstType("peer")}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                    dstType === "peer"
+                      ? "bg-surface text-primary shadow-xs"
+                      : "text-secondary hover:text-primary"
+                  }`}
+                >
+                  Peer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchDstType("group")}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                    dstType === "group"
+                      ? "bg-surface text-primary shadow-xs"
+                      : "text-secondary hover:text-primary"
+                  }`}
+                >
+                  Group
+                </button>
+              </div>
+            </div>
+
+            <SelectDropdown
+              value={dstId}
+              options={dstType === "peer" ? peerOptions : groupOptions}
+              onChange={setDstId}
+              placeholder={
+                dstType === "peer" ? "Select destination peer..." : "Select destination group..."
+              }
+              emptyText={dstType === "peer" ? "No peers available" : "No groups created yet"}
+            />
+          </div>
+
+          {/* Protocol & Port */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-secondary">Protocol</label>
+              <SelectDropdown
+                value={proto}
+                options={PROTOCOL_OPTIONS}
+                onChange={(v) => {
+                  const next = v as AclProtocol;
+                  setProto(next);
+                  if (next !== "tcp" && next !== "udp") {
+                    setDstPort("");
+                  }
+                }}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-secondary">
+                Destination Port {supportsPort ? "(optional)" : "(N/A)"}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                disabled={!supportsPort}
+                value={dstPort}
+                onChange={(e) => setDstPort(e.target.value)}
+                placeholder={supportsPort ? "Leave empty for all ports" : "Not applicable"}
+                className="w-full rounded-lg border border-strong bg-input px-3 py-2 text-xs text-primary placeholder-muted focus:border-sky-500 focus:outline-none disabled:opacity-50"
+              />
+            </div>
+          </div>
+
+          {/* Quick port presets */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-muted">Presets:</span>
+            {PORT_PRESETS.map((preset) => (
+              <button
+                key={preset.port}
+                type="button"
+                onClick={() => {
+                  setProto(preset.proto);
+                  setDstPort(preset.port);
+                }}
+                className="rounded-md border border-subtle bg-surface-subtle px-2 py-0.5 text-[11px] text-secondary transition hover:bg-surface-hover hover:text-primary"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <label className="flex items-center gap-2.5 rounded-lg border border-subtle bg-surface-subtle p-3 text-xs text-primary">
+            <input
+              type="checkbox"
+              checked={bidirectional}
+              onChange={(e) => setBidirectional(e.target.checked)}
+              className="h-4 w-4 rounded border-strong accent-sky-500"
+            />
+            <span>
+              <strong>Bidirectional rule</strong> — allow return / reverse-initiated traffic in both
+              directions
+            </span>
+          </label>
+
           <div>
-            <label
-              htmlFor="acl-remark"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
-            >
-              Remark (Optional)
+            <label className="mb-1.5 block text-xs font-medium text-secondary">
+              Remark (optional)
             </label>
             <input
-              id="acl-remark"
               type="text"
               value={remark}
               onChange={(e) => setRemark(e.target.value)}
-              placeholder="Allow Alice SSH to jump host"
-              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
+              placeholder="e.g., Allow engineers to access prod database subnet"
+              className="w-full rounded-lg border border-strong bg-input px-3 py-2 text-xs text-primary placeholder-muted focus:border-sky-500 focus:outline-none"
             />
           </div>
 
-          <div className="flex justify-end gap-2.5 border-t border-subtle pt-4">
+          {error && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+              {error}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-subtle pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
+              className="rounded-lg border border-strong bg-surface-subtle px-4 py-2 text-xs font-medium text-primary hover:bg-surface-hover"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={submitting || peers.length < 2}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              disabled={submitting}
+              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-medium text-white transition hover:bg-sky-400 disabled:opacity-50"
             >
-              {submitting ? "Creating..." : "Create ACL Rule"}
+              {submitting ? "Creating..." : "Create Rule"}
             </button>
           </div>
         </form>
@@ -799,215 +1288,152 @@ function CreateAclModal({
   );
 }
 
-function EditAclModal({
-  acl,
-  onClose,
-  onUpdated,
-}: {
-  acl: PeerAclView;
+interface EditAclModalProps {
+  rule: PeerAclView;
   onClose: () => void;
-  onUpdated: (updated: PeerAclView) => void;
-}) {
-  const [proto, setProto] = useState<AclProtocol>(acl.proto);
-  const [dstPort, setDstPort] = useState(acl.dst_port !== null ? String(acl.dst_port) : "");
-  const [bidirectional, setBidirectional] = useState(acl.bidirectional);
-  const [remark, setRemark] = useState(acl.remark);
+  onUpdated: () => Promise<void>;
+}
+
+function EditAclModal({ rule, onClose, onUpdated }: EditAclModalProps) {
+  const [proto, setProto] = useState<AclProtocol>(rule.proto);
+  const [dstPort, setDstPort] = useState(rule.dst_port !== null ? String(rule.dst_port) : "");
+  const [bidirectional, setBidirectional] = useState(rule.bidirectional);
+  const [enabled, setEnabled] = useState(rule.enabled);
+  const [remark, setRemark] = useState(rule.remark);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function handleProtoChange(nextValue: string) {
-    const nextProto = nextValue as AclProtocol;
-    setProto(nextProto);
-    if (nextProto !== "tcp" && nextProto !== "udp") {
-      setDstPort("");
-    }
-  }
+  const supportsPort = proto === "tcp" || proto === "udp";
 
-  async function handleSubmit(e: FormEvent) {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const portResult = parseDstPort(proto, dstPort);
-    if (!portResult.valid) {
-      setError(portResult.error ?? "Invalid destination port.");
-      return;
+    let parsedPort: number | null = null;
+    if (supportsPort && dstPort.trim()) {
+      const n = Number(dstPort.trim());
+      if (!Number.isInteger(n) || n < 1 || n > 65535) {
+        setError("Destination port must be an integer between 1 and 65535.");
+        return;
+      }
+      parsedPort = n;
     }
 
     setSubmitting(true);
     try {
-      const updated = await api.updateAcl(acl.id, {
+      await api.updateAcl(rule.id, {
         proto,
-        dst_port: portResult.value,
+        dst_port: supportsPort ? parsedPort : null,
         bidirectional,
+        enabled,
         remark: remark.trim(),
       });
-      onUpdated(updated);
+      await onUpdated();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(`${err.message} (${err.code})`);
-      } else {
-        setError("Failed to update ACL rule.");
-      }
+      setError(err instanceof Error ? err.message : "Failed to update rule");
     } finally {
       setSubmitting(false);
     }
-  }
-
-  const showPortInput = proto === "tcp" || proto === "udp";
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
-      <div className="w-full max-w-lg overflow-visible rounded-xl border border-strong bg-surface shadow-2xl">
-        <div className="flex items-center justify-between border-b border-subtle px-5 py-4">
-          <div>
-            <h3 className="text-base font-semibold text-primary">Edit ACL Rule</h3>
-            <p className="mt-0.5 font-mono text-xs text-secondary">
-              {acl.src_alias} ({acl.src_tunnel_ip}) → {acl.dst_alias} ({acl.dst_tunnel_ip})
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close edit ACL modal"
-            className="rounded-lg p-1 text-muted hover:bg-surface-hover hover:text-primary"
-          >
-            <X className="h-5 w-5" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-md rounded-2xl border border-subtle bg-surface p-6 shadow-xl">
+        <div className="flex items-center justify-between border-b border-subtle pb-3">
+          <h3 className="text-base font-semibold text-primary">Edit ACL Rule</h3>
+          <button type="button" onClick={onClose} className="text-muted hover:text-primary">
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-5">
-          {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500 dark:text-rose-400" />
-              <span>{error}</span>
-            </div>
-          )}
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <div className="rounded-lg border border-subtle bg-surface-subtle p-3 text-xs text-primary">
+            <span className="font-semibold">{rule.src_label}</span>{" "}
+            <span className="text-muted">{bidirectional ? "<->" : "->"}</span>{" "}
+            <span className="font-semibold">{rule.dst_label}</span>
+          </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label
-                htmlFor="edit-acl-proto"
-                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
-              >
-                Protocol
-              </label>
+              <label className="mb-1.5 block text-xs font-medium text-secondary">Protocol</label>
               <SelectDropdown
-                id="edit-acl-proto"
                 value={proto}
-                onChange={handleProtoChange}
-                options={ACL_PROTO_OPTIONS}
+                options={PROTOCOL_OPTIONS}
+                onChange={(v) => {
+                  const next = v as AclProtocol;
+                  setProto(next);
+                  if (next !== "tcp" && next !== "udp") {
+                    setDstPort("");
+                  }
+                }}
               />
             </div>
 
-            {showPortInput && (
-              <div>
-                <label
-                  htmlFor="edit-acl-dst-port"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
-                >
-                  Destination Port (Optional)
-                </label>
-                <input
-                  id="edit-acl-dst-port"
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={dstPort}
-                  onChange={(e) => setDstPort(e.target.value)}
-                  placeholder="All ports (*)"
-                  className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
-                />
-              </div>
-            )}
-          </div>
-
-          {showPortInput && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-muted">Presets:</span>
-              {PORT_PRESETS.map((preset) => {
-                const active = dstPort.trim() === String(preset.port);
-                return (
-                  <button
-                    key={preset.port}
-                    type="button"
-                    onClick={() => setDstPort(String(preset.port))}
-                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
-                      active
-                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                        : "border-subtle bg-surface-subtle text-secondary hover:border-strong hover:text-primary"
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-              {dstPort.trim() && (
-                <button
-                  type="button"
-                  onClick={() => setDstPort("")}
-                  className="rounded-md border border-subtle bg-surface px-2 py-0.5 text-[11px] text-secondary hover:text-primary"
-                >
-                  All ports
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between rounded-lg border border-subtle bg-surface-subtle px-4 py-3">
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
-                <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                Bidirectional Access
-              </div>
-              <p className="mt-0.5 text-[11px] text-secondary">
-                Allow traffic in both directions (Source ↔ Destination).
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={bidirectional}
-              onClick={() => setBidirectional((v) => !v)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                bidirectional ? "bg-emerald-600" : "bg-strong"
-              }`}
-            >
-              <span
-                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                  bidirectional ? "translate-x-5" : "translate-x-0"
-                }`}
+              <label className="mb-1.5 block text-xs font-medium text-secondary">
+                Destination Port
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                disabled={!supportsPort}
+                value={dstPort}
+                onChange={(e) => setDstPort(e.target.value)}
+                placeholder={supportsPort ? "All ports" : "N/A"}
+                className="w-full rounded-lg border border-strong bg-input px-3 py-2 text-xs text-primary placeholder-muted focus:border-sky-500 focus:outline-none disabled:opacity-50"
               />
-            </button>
+            </div>
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-primary">
+            <input
+              type="checkbox"
+              checked={bidirectional}
+              onChange={(e) => setBidirectional(e.target.checked)}
+              className="h-4 w-4 rounded border-strong accent-sky-500"
+            />
+            <span>Bidirectional traffic allowed</span>
+          </label>
+
+          <label className="flex items-center gap-2 text-xs text-primary">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+              className="h-4 w-4 rounded border-strong accent-sky-500"
+            />
+            <span>Rule enabled</span>
+          </label>
 
           <div>
-            <label
-              htmlFor="edit-acl-remark"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-secondary"
-            >
-              Remark
-            </label>
+            <label className="mb-1.5 block text-xs font-medium text-secondary">Remark</label>
             <input
-              id="edit-acl-remark"
               type="text"
               value={remark}
               onChange={(e) => setRemark(e.target.value)}
-              className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-sm text-primary focus:border-emerald-500/60 focus:outline-none"
+              className="w-full rounded-lg border border-strong bg-input px-3 py-2 text-xs text-primary placeholder-muted focus:border-sky-500 focus:outline-none"
             />
           </div>
 
-          <div className="flex justify-end gap-2.5 border-t border-subtle pt-4">
+          {error && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+              {error}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-subtle pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
+              className="rounded-lg border border-strong bg-surface-subtle px-4 py-2 text-xs font-medium text-primary hover:bg-surface-hover"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-medium text-white hover:bg-sky-400 disabled:opacity-50"
             >
               {submitting ? "Saving..." : "Save Changes"}
             </button>
@@ -1018,77 +1444,307 @@ function EditAclModal({
   );
 }
 
-function DeleteAclModal({
-  acl,
-  onClose,
-  onDeleted,
-}: {
-  acl: PeerAclView;
+interface DeleteAclModalProps {
+  rule: PeerAclView;
   onClose: () => void;
-  onDeleted: (deletedId: string) => void;
-}) {
+  onDeleted: () => Promise<void>;
+}
+
+function DeleteAclModal({ rule, onClose, onDeleted }: DeleteAclModalProps) {
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleConfirm = async () => {
+    setDeleting(true);
+    setError(null);
+    try {
+      await api.deleteAcl(rule.id);
+      await onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete rule");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-md rounded-2xl border border-subtle bg-surface p-6 shadow-xl">
+        <h3 className="text-base font-semibold text-primary">Delete ACL Rule</h3>
+        <p className="mt-2 text-xs text-secondary">
+          Remove whitelist rule{" "}
+          <strong className="text-primary">
+            {rule.src_label} {rule.bidirectional ? "<->" : "->"} {rule.dst_label}
+          </strong>{" "}
+          ({formatRuleProtoBadge(rule.proto, rule.dst_port)})? nftables rules will be re-synced
+          immediately.
+        </p>
+
+        {error && (
+          <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+            {error}
+          </div>
+        )}
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-strong bg-surface-subtle px-4 py-2 text-xs font-medium text-primary hover:bg-surface-hover"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => void handleConfirm()}
+            className="rounded-lg bg-rose-500 px-4 py-2 text-xs font-medium text-white hover:bg-rose-400 disabled:opacity-50"
+          >
+            {deleting ? "Deleting..." : "Delete Rule"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface GroupModalProps {
+  peers: PeerWithRuntime[];
+  initialGroup: PeerGroupView | null;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}
+
+function GroupModal({ peers, initialGroup, onClose, onSaved }: GroupModalProps) {
+  const [name, setName] = useState(initialGroup?.name ?? "");
+  const [description, setDescription] = useState(initialGroup?.description ?? "");
+  const [selectedIds, setSelectedIds] = useState<string[]>(
+    initialGroup ? initialGroup.members.map((m) => m.peer_id) : [],
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleConfirm() {
-    setSubmitting(true);
+  const togglePeer = (peerId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(peerId) ? prev.filter((id) => id !== peerId) : [...prev, peerId],
+    );
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
     setError(null);
+    if (!name.trim()) {
+      setError("Group name is required.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
-      await api.deleteAcl(acl.id);
-      onDeleted(acl.id);
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setError(`${err.message} (${err.code})`);
+      if (initialGroup) {
+        await api.updateGroup(initialGroup.id, {
+          name: name.trim(),
+          description: description.trim(),
+          member_peer_ids: selectedIds,
+        });
       } else {
-        setError("Failed to delete ACL rule.");
+        await api.createGroup({
+          name: name.trim(),
+          description: description.trim(),
+          member_peer_ids: selectedIds,
+        });
       }
+      await onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save peer group");
+    } finally {
       setSubmitting(false);
     }
-  }
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm dark:bg-black/80">
-      <div className="w-full max-w-md overflow-hidden rounded-xl border border-strong bg-surface shadow-2xl">
-        <div className="border-b border-subtle px-5 py-4">
-          <h3 className="text-base font-semibold text-primary">Delete ACL Rule</h3>
-          <p className="mt-0.5 text-xs text-secondary">
-            <span className="font-semibold text-primary">{acl.src_alias}</span>{" "}
-            {acl.bidirectional ? "↔" : "→"}{" "}
-            <span className="font-semibold text-primary">{acl.dst_alias}</span>
-          </p>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-lg rounded-2xl border border-subtle bg-surface p-6 shadow-xl">
+        <div className="flex items-center justify-between border-b border-subtle pb-3">
+          <h3 className="text-base font-semibold text-primary">
+            {initialGroup ? "Edit Peer Group" : "Create Peer Group"}
+          </h3>
+          <button type="button" onClick={onClose} className="text-muted hover:text-primary">
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
-        <div className="space-y-4 p-5">
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-secondary">Group Name</label>
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g., engineering"
+              className="w-full rounded-lg border border-strong bg-input px-3 py-2 text-xs text-primary placeholder-muted focus:border-sky-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-secondary">
+              Description (optional)
+            </label>
+            <input
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="e.g., Developer laptops accessing staging subnets"
+              className="w-full rounded-lg border border-strong bg-input px-3 py-2 text-xs text-primary placeholder-muted focus:border-sky-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="text-xs font-medium text-secondary">
+                Member Peers ({selectedIds.length} selected)
+              </label>
+              {peers.length > 0 && (
+                <div className="flex gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(peers.map((p) => p.id))}
+                    className="text-sky-500 hover:underline"
+                  >
+                    Select all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="text-muted hover:text-primary"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="max-h-52 space-y-1.5 overflow-y-auto rounded-lg border border-subtle bg-surface-subtle p-2.5">
+              {peers.length === 0 ? (
+                <p className="py-4 text-center text-xs text-muted">No peers available yet.</p>
+              ) : (
+                peers.map((peer) => {
+                  const selected = selectedIds.includes(peer.id);
+                  return (
+                    <button
+                      key={peer.id}
+                      type="button"
+                      onClick={() => togglePeer(peer.id)}
+                      className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
+                        selected
+                          ? "border-sky-500/40 bg-sky-500/10 text-primary"
+                          : "border-subtle bg-surface text-secondary hover:bg-surface-hover"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium text-primary">{peer.alias}</span>
+                        <span className="ml-2 font-mono text-[11px] text-muted">
+                          {peer.tunnel_ip}
+                        </span>
+                      </div>
+                      <span
+                        className={`flex h-4 w-4 items-center justify-center rounded border ${
+                          selected
+                            ? "border-sky-500 bg-sky-500 text-white"
+                            : "border-strong bg-surface-subtle"
+                        }`}
+                      >
+                        {selected && <Check className="h-3 w-3" />}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
           {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
               {error}
             </div>
           )}
-          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-900 dark:text-rose-100">
-            This immediately removes the peer pair from the{" "}
-            <span className="font-mono font-semibold">allowed_peer_pairs</span> nftables set and
-            deletes the rule from SQLite.
-          </div>
 
-          <div className="flex justify-end gap-2.5">
+          <div className="flex justify-end gap-2 border-t border-subtle pt-4">
             <button
               type="button"
               onClick={onClose}
-              disabled={submitting}
-              className="rounded-lg border border-subtle bg-surface px-4 py-2 text-xs font-medium text-secondary hover:border-strong hover:bg-surface-hover hover:text-primary"
+              className="rounded-lg border border-strong bg-surface-subtle px-4 py-2 text-xs font-medium text-primary hover:bg-surface-hover"
             >
               Cancel
             </button>
             <button
-              type="button"
-              onClick={() => void handleConfirm()}
+              type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-medium text-white hover:bg-sky-400 disabled:opacity-50"
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              {submitting ? "Deleting..." : "Delete Rule"}
+              {submitting ? "Saving..." : initialGroup ? "Save Group" : "Create Group"}
             </button>
           </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+interface DeleteGroupModalProps {
+  group: PeerGroupView;
+  onClose: () => void;
+  onDeleted: () => Promise<void>;
+}
+
+function DeleteGroupModal({ group, onClose, onDeleted }: DeleteGroupModalProps) {
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleConfirm = async () => {
+    setDeleting(true);
+    setError(null);
+    try {
+      await api.deleteGroup(group.id);
+      await onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete group");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-md rounded-2xl border border-subtle bg-surface p-6 shadow-xl">
+        <h3 className="text-base font-semibold text-primary">Delete Peer Group</h3>
+        <p className="mt-2 text-xs text-secondary">
+          Delete group <strong className="text-primary">{group.name}</strong>? Any ACL whitelist
+          rules referencing this group will also be removed, and firewall rules will re-sync.
+        </p>
+
+        {error && (
+          <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+            {error}
+          </div>
+        )}
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-strong bg-surface-subtle px-4 py-2 text-xs font-medium text-primary hover:bg-surface-hover"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => void handleConfirm()}
+            className="rounded-lg bg-rose-500 px-4 py-2 text-xs font-medium text-white hover:bg-rose-400 disabled:opacity-50"
+          >
+            {deleting ? "Deleting..." : "Delete Group"}
+          </button>
         </div>
       </div>
     </div>

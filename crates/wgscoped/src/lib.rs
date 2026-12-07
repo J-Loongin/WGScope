@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod firewall;
+pub mod firewall_drops;
 pub mod flow;
 pub mod ipam;
 pub mod peer_expiry;
@@ -33,8 +34,14 @@ pub async fn boot_reconcile(state: &AppState) {
                 Ok(InterfaceLinkState::Up) => {
                     tracing::info!(
                         interface = %iface.name,
-                        "WireGuard interface already up; skipping boot reconciliation"
+                        "WireGuard interface already up; syncing kernel subnet routes"
                     );
+                    if let Ok(enabled_peers) = db::list_enabled_peers(&state.db).await {
+                        let subnets = db::collect_active_routed_subnets(&enabled_peers);
+                        if let Err(err) = state.wg.sync_routes(&iface.name, &subnets).await {
+                            tracing::warn!(error = %err, "Failed to sync subnet routes on boot");
+                        }
+                    }
                 }
                 Ok(InterfaceLinkState::Down | InterfaceLinkState::Unconfigured) => {
                     if let Err(err) = sqlx::query(
@@ -74,9 +81,18 @@ pub async fn boot_reconcile(state: &AppState) {
                                         "Boot reconciliation of WireGuard interface failed"
                                     );
                                 } else {
+                                    let subnets = db::collect_active_routed_subnets(&enabled_peers);
+                                    if let Err(err) = state.wg.sync_routes(&iface.name, &subnets).await {
+                                        tracing::warn!(
+                                            error = %err,
+                                            interface = %iface.name,
+                                            "Failed to sync subnet routes during boot reconciliation"
+                                        );
+                                    }
                                     tracing::info!(
                                         interface = %iface.name,
                                         enabled_peers = peer_specs.len(),
+                                        routed_subnets = subnets.len(),
                                         "Reconciled WireGuard interface on boot"
                                     );
                                     if let Err(err) = db::insert_audit_log(

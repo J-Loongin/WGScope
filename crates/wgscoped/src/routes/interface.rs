@@ -23,6 +23,13 @@ pub struct InterfaceResponse {
     pub public_key: Option<String>,
     pub nft_isolate_clients: bool,
     pub nft_active: bool,
+    pub nat_enabled: bool,
+    pub nat_egress_interface: String,
+    pub detected_egress_interface: Option<String>,
+    pub available_egress_interfaces: Vec<String>,
+    pub nat_active: bool,
+    pub ip_forward_enabled: bool,
+    pub active_routed_subnets: Vec<String>,
     pub updated_at: Option<String>,
 }
 
@@ -31,6 +38,13 @@ async fn build_interface_response(
     iface: db::WgInterfaceRow,
 ) -> Result<InterfaceResponse, AppError> {
     let nft_active = state.firewall.is_isolation_active().await?;
+    let nat_active = state.firewall.is_nat_active().await?;
+    let ip_forward_enabled = state.firewall.is_ip_forward_enabled().await?;
+    let (detected_egress_interface, available_egress_interfaces) =
+        state.firewall.detect_egress_interfaces().await?;
+    let enabled_peers = db::list_enabled_peers(&state.db).await?;
+    let active_routed_subnets = db::collect_active_routed_subnets(&enabled_peers);
+
     if !iface.configured {
         return Ok(InterfaceResponse {
             configured: false,
@@ -44,6 +58,13 @@ async fn build_interface_response(
             public_key: None,
             nft_isolate_clients: iface.nft_isolate_clients,
             nft_active,
+            nat_enabled: iface.nat_enabled,
+            nat_egress_interface: iface.nat_egress_interface,
+            detected_egress_interface,
+            available_egress_interfaces,
+            nat_active,
+            ip_forward_enabled,
+            active_routed_subnets,
             updated_at: None,
         });
     }
@@ -61,6 +82,13 @@ async fn build_interface_response(
         public_key: iface.public_key,
         nft_isolate_clients: iface.nft_isolate_clients,
         nft_active,
+        nat_enabled: iface.nat_enabled,
+        nat_egress_interface: iface.nat_egress_interface,
+        detected_egress_interface,
+        available_egress_interfaces,
+        nat_active,
+        ip_forward_enabled,
+        active_routed_subnets,
         updated_at: iface.updated_at,
     })
 }
@@ -81,6 +109,9 @@ pub struct UpdateInterfaceRequest {
     pub dns: String,
     pub mtu: i64,
     pub nft_isolate_clients: bool,
+    pub nat_enabled: Option<bool>,
+    pub nat_egress_interface: Option<String>,
+    pub enable_ip_forward: Option<bool>,
 }
 
 fn validate_interface_params(
@@ -108,6 +139,7 @@ pub fn peers_to_wg_specs(peers: &[db::PeerRow]) -> Vec<WgPeerSpec> {
             public_key: p.public_key.clone(),
             preshared_key: p.preshared_key.clone(),
             tunnel_ip: p.tunnel_ip.clone(),
+            routed_subnets: ipam::parse_routed_subnets_csv(&p.routed_subnets),
             persistent_keepalive: p.persistent_keepalive.clamp(0, 65535) as u16,
         })
         .collect()
@@ -127,10 +159,22 @@ pub async fn update_interface(
         validate_interface_params(req.listen_port, &req.address_cidr, req.mtu)?;
     let endpoint = req.endpoint.trim().to_string();
     let dns = req.dns.trim().to_string();
+    let nat_enabled = req.nat_enabled.unwrap_or(current.nat_enabled);
+    let nat_egress_interface = match req.nat_egress_interface {
+        Some(raw) => ipam::validate_linux_ifname(&raw)?,
+        None => current.nat_egress_interface.clone(),
+    };
     let now = db::now_utc_iso();
 
+    if let Some(forward_val) = req.enable_ip_forward {
+        state.firewall.set_ip_forward(forward_val).await?;
+    }
+
     sqlx::query(
-        "UPDATE wg_interface SET listen_port = ?, endpoint = ?, address_cidr = ?, dns = ?, mtu = ?, nft_isolate_clients = ?, updated_at = ? WHERE id = 1",
+        "UPDATE wg_interface
+         SET listen_port = ?, endpoint = ?, address_cidr = ?, dns = ?, mtu = ?,
+             nft_isolate_clients = ?, nat_enabled = ?, nat_egress_interface = ?, updated_at = ?
+         WHERE id = 1",
     )
     .bind(port as i64)
     .bind(&endpoint)
@@ -138,6 +182,8 @@ pub async fn update_interface(
     .bind(&dns)
     .bind(mtu as i64)
     .bind(req.nft_isolate_clients)
+    .bind(nat_enabled)
+    .bind(&nat_egress_interface)
     .bind(&now)
     .execute(&state.db)
     .await?;
@@ -158,6 +204,8 @@ pub async fn update_interface(
         .wg
         .update_interface(&iface_spec, &peer_specs, &rendered)
         .await?;
+    let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
+    state.wg.sync_routes(&updated.name, &active_subnets).await?;
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
 
     db::insert_audit_log(
@@ -171,6 +219,8 @@ pub async fn update_interface(
             "address_cidr": normalized_cidr,
             "mtu": mtu,
             "nft_isolate_clients": updated.nft_isolate_clients,
+            "nat_enabled": updated.nat_enabled,
+            "nat_egress_interface": updated.nat_egress_interface,
         }),
     )
     .await?;
@@ -189,6 +239,9 @@ pub struct RebuildInterfaceRequest {
     pub mtu: i64,
     #[serde(default = "default_true")]
     pub nft_isolate_clients: bool,
+    pub nat_enabled: Option<bool>,
+    pub nat_egress_interface: Option<String>,
+    pub enable_ip_forward: Option<bool>,
     #[serde(default)]
     pub regenerate_server_key: bool,
 }
@@ -242,9 +295,18 @@ pub async fn rebuild_interface(
         (current.private_key.clone(), pub_key)
     };
 
+    let nat_enabled = req.nat_enabled.unwrap_or(current.nat_enabled);
+    let nat_egress_interface = match req.nat_egress_interface {
+        Some(raw) => ipam::validate_linux_ifname(&raw)?,
+        None => current.nat_egress_interface.clone(),
+    };
+    if let Some(forward_val) = req.enable_ip_forward {
+        state.firewall.set_ip_forward(forward_val).await?;
+    }
+
     let now = db::now_utc_iso();
     sqlx::query(
-        "UPDATE wg_interface SET configured = 1, listen_port = ?, endpoint = ?, address_cidr = ?, dns = ?, mtu = ?, private_key = ?, public_key = ?, nft_isolate_clients = ?, updated_at = ? WHERE id = 1",
+        "UPDATE wg_interface SET configured = 1, listen_port = ?, endpoint = ?, address_cidr = ?, dns = ?, mtu = ?, private_key = ?, public_key = ?, nft_isolate_clients = ?, nat_enabled = ?, nat_egress_interface = ?, updated_at = ? WHERE id = 1",
     )
     .bind(port as i64)
     .bind(&endpoint)
@@ -254,6 +316,8 @@ pub async fn rebuild_interface(
     .bind(&private_key)
     .bind(&public_key)
     .bind(req.nft_isolate_clients)
+    .bind(nat_enabled)
+    .bind(&nat_egress_interface)
     .bind(&now)
     .execute(&state.db)
     .await?;
@@ -274,6 +338,8 @@ pub async fn rebuild_interface(
         .wg
         .rebuild_interface(&iface_spec, &peer_specs, &rendered)
         .await?;
+    let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
+    state.wg.sync_routes(&updated.name, &active_subnets).await?;
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
     if let Err(err) = state.flows.attach(&updated.name) {
         tracing::warn!(error = %err, interface = %updated.name, "Failed to attach flow collector after interface rebuild");

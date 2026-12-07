@@ -694,3 +694,27 @@ Response `200`:
 Notes:
 - `role` is `"hub"` for the `wg0` interface host IP, `"peer"` for configured WireGuard peers, and `"external"` for any other observed IP in `flow_records`.
 - `protocols` lists distinct `"PROTO:PORT"` (or `"ICMP"` / `"OTHER"`) strings ordered by total bytes descending (capped at top 8).
+
+---
+
+## Phase 4 Additions (Peer Groups, Subnet Router, Outbound NAT, Firewall Drops)
+
+### Peer Groups
+- `GET /api/v1/groups` -> `{ items: PeerGroupView[] }`
+- `POST /api/v1/groups` `{ name, description?, member_peer_ids? }` -> `201 PeerGroupView`
+- `PATCH /api/v1/groups/:id` `{ name?, description?, member_peer_ids? }` -> `200 PeerGroupView` (syncs `nftables` dynamically)
+- `DELETE /api/v1/groups/:id` -> `204 No Content` (cascades memberships & group ACLs, syncs `nftables`)
+
+### Peer Subnets & Groups
+- `GET /api/v1/peers` adds optional `?group_id=...` query parameter; each `PeerWithRuntime` now includes `routed_subnets: string[]` and `groups: { id, name }[]`.
+- `POST /api/v1/peers` & `PATCH /api/v1/peers/:id` accept optional `routed_subnets?: string[]` (validated IPv4 CIDRs, rejecting `0.0.0.0/0` and overlaps with `wg0` or other peers) and `group_ids?: string[]`. Active `routed_subnets` are synced to WireGuard `AllowedIPs`, kernel routing table (`proto 199`), and `nftables` interval ACL sets.
+
+### Interface Outbound NAT & Forwarding
+- `GET /api/v1/interface`, `PUT /api/v1/interface`, `POST /api/v1/interface/rebuild` add:
+  - Response fields: `nat_enabled`, `nat_egress_interface`, `detected_egress_interface`, `available_egress_interfaces`, `nat_active`, `ip_forward_enabled`, `active_routed_subnets`.
+  - Optional request fields on `PUT` / `POST /rebuild`: `nat_enabled?: boolean`, `nat_egress_interface?: string`, `enable_ip_forward?: boolean`.
+
+### Group-Aware ACLs & Firewall Drop Audit
+- `POST /api/v1/acls` accepts either `{ src_type: "peer" | "group", src_id, dst_type: "peer" | "group", dst_id, proto, dst_port, bidirectional, remark }` or legacy `{ src_peer_id, dst_peer_id, ... }`. Intra-group rules (`group A -> group A`) are permitted and exclude self-pairs.
+- `GET /api/v1/acls/drops` (`?proto=all|TCP|UDP|ICMP&q=...&limit=...&offset=...`) -> `{ items: FirewallDropView[], total, counter: { packets, bytes }, logging_active }`.
+- `DELETE /api/v1/acls/drops` -> `204 No Content` (clears persisted drop events and writes audit log).

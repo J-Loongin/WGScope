@@ -1,4 +1,7 @@
-use crate::db::{PeerRow, WgInterfaceRow};
+use crate::{
+    db::{PeerRow, WgInterfaceRow},
+    ipam,
+};
 
 pub struct ClientConfigParams<'a> {
     pub client_private_key: &'a str,
@@ -87,7 +90,9 @@ pub fn render_server_config(iface: &WgInterfaceRow, peers: &[PeerRow], redact: b
                 }
             }
         }
-        out.push_str(&format!("AllowedIPs = {}\n", peer.tunnel_ip));
+        let mut allowed = vec![peer.tunnel_ip.clone()];
+        allowed.extend(ipam::parse_routed_subnets_csv(&peer.routed_subnets));
+        out.push_str(&format!("AllowedIPs = {}\n", allowed.join(", ")));
         if peer.persistent_keepalive > 0 {
             out.push_str(&format!(
                 "PersistentKeepalive = {}\n",
@@ -141,6 +146,8 @@ mod tests {
             private_key: "SUPER_SECRET_SERVER_KEY".into(),
             public_key: Some("SERVER_PUB".into()),
             nft_isolate_clients: true,
+            nat_enabled: false,
+            nat_egress_interface: "".into(),
             updated_at: None,
         };
         let peer = PeerRow {
@@ -151,6 +158,7 @@ mod tests {
             public_key: "PEER_PUB".into(),
             preshared_key: Some("SECRET_PSK".into()),
             client_allowed_ips: "10.88.0.0/24".into(),
+            routed_subnets: "192.168.10.0/24".into(),
             persistent_keepalive: 25,
             enabled: true,
             expires_at: None,
@@ -164,6 +172,7 @@ mod tests {
         let redacted = render_server_config(&iface, &[peer.clone()], true);
         assert!(redacted.contains("PrivateKey = <REDACTED>"));
         assert!(redacted.contains("PresharedKey = <REDACTED>"));
+        assert!(redacted.contains("AllowedIPs = 10.88.0.2/32, 192.168.10.0/24"));
         assert!(!redacted.contains("SUPER_SECRET_SERVER_KEY"));
         assert!(!redacted.contains("SECRET_PSK"));
 

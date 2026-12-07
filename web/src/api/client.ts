@@ -4,8 +4,10 @@ import type {
   AuthStatusResponse,
   AuthUserResponse,
   ConfigPreviewResponse,
+  CreateGroupRequest,
   CreatePeerAclRequest,
   CreatePeerRequest,
+  FirewallDropListResponse,
   FlowListResponse,
   FlowRange,
   FlowStatusResponse,
@@ -16,15 +18,19 @@ import type {
   InterfaceResponse,
   IpAlias,
   IpAliasListResponse,
+  ListDropsParams,
   ListFlowsParams,
   OverviewResponse,
   PeerAclListResponse,
   PeerAclView,
+  PeerGroupListResponse,
+  PeerGroupView,
   PeerListResponse,
   PeerProvisionResponse,
   PeerStatusFilter,
   PeerWithRuntime,
   RebuildInterfaceRequest,
+  UpdateGroupRequest,
   UpdateInterfaceRequest,
   UpdatePeerAclRequest,
   UpdatePeerRequest,
@@ -144,13 +150,20 @@ export const api = {
   getConfigPreview: (): Promise<ConfigPreviewResponse> =>
     request<ConfigPreviewResponse>("/api/v1/interface/config-preview"),
 
-  listPeers: (q = "", status: PeerStatusFilter = "all"): Promise<PeerListResponse> => {
+  listPeers: (
+    q = "",
+    status: PeerStatusFilter = "all",
+    groupId = "all",
+  ): Promise<PeerListResponse> => {
     const params = new URLSearchParams();
     if (q.trim()) {
       params.set("q", q.trim());
     }
     if (status && status !== "all") {
       params.set("status", status);
+    }
+    if (groupId && groupId !== "all") {
+      params.set("group_id", groupId);
     }
     const qs = params.toString();
     return request<PeerListResponse>(`/api/v1/peers${qs ? `?${qs}` : ""}`);
@@ -283,6 +296,46 @@ export const api = {
 
   deleteAcl: (id: string): Promise<void> =>
     request<void>(`/api/v1/acls/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  listDrops: (query: ListDropsParams = {}): Promise<FirewallDropListResponse> => {
+    const params = new URLSearchParams();
+    if (query.proto && query.proto !== "all") {
+      params.set("proto", query.proto);
+    }
+    if (query.q?.trim()) {
+      params.set("q", query.q.trim());
+    }
+    if (query.limit !== undefined) {
+      params.set("limit", String(query.limit));
+    }
+    if (query.offset !== undefined) {
+      params.set("offset", String(query.offset));
+    }
+    const qs = params.toString();
+    return request<FirewallDropListResponse>(`/api/v1/acls/drops${qs ? `?${qs}` : ""}`);
+  },
+
+  clearDrops: (): Promise<void> => request<void>("/api/v1/acls/drops", { method: "DELETE" }),
+
+  listGroups: (): Promise<PeerGroupListResponse> =>
+    request<PeerGroupListResponse>("/api/v1/groups"),
+
+  createGroup: (payload: CreateGroupRequest): Promise<PeerGroupView> =>
+    request<PeerGroupView>("/api/v1/groups", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateGroup: (id: string, payload: UpdateGroupRequest): Promise<PeerGroupView> =>
+    request<PeerGroupView>(`/api/v1/groups/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteGroup: (id: string): Promise<void> =>
+    request<void>(`/api/v1/groups/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
 };
