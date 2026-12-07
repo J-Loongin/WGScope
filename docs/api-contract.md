@@ -726,3 +726,24 @@ Notes:
 - `POST /api/v1/acls` accepts either `{ src_type: "peer" | "group", src_id, dst_type: "peer" | "group", dst_id, proto, dst_port, bidirectional, remark }` or legacy `{ src_peer_id, dst_peer_id, ... }`. Intra-group rules (`group A -> group A`) are permitted and exclude self-pairs.
 - `GET /api/v1/acls/drops` (`?proto=all|TCP|UDP|ICMP&q=...&limit=...&offset=...`) -> `{ items: FirewallDropView[], total, counter: { packets, bytes }, logging_active }`.
 - `DELETE /api/v1/acls/drops` -> `204 No Content` (clears persisted drop events and writes audit log).
+
+---
+
+## Phase 5 Additions (Admin TOTP 2FA, One-Time Share Links, Peer Traffic Quotas, Bandwidth Rate Limits)
+
+### Admin Two-Factor Authentication (TOTP)
+- `GET /api/v1/auth/status` includes `totp_enabled: boolean` (only `true` when authenticated as admin with 2FA enabled; `false` when unauthenticated).
+- `POST /api/v1/auth/login` accepts optional `totp_code`. When 2FA is enabled and `totp_code` is omitted, returns `401 TOTP_REQUIRED`; accepts either a 6-digit RFC 6238 TOTP code or a single-use `XXXX-XXXX` recovery code (invalid code returns `401 INVALID_TOTP_CODE`).
+- `POST /api/v1/auth/totp/setup` -> `{ secret, otpauth_uri }`
+- `POST /api/v1/auth/totp/enable` `{ code }` -> `{ recovery_codes }` (8 single-use codes; revokes other sessions)
+- `POST /api/v1/auth/totp/disable` `{ password, code }` -> `204 No Content`
+
+### One-Time Burn-after-Reading Share Links
+- `POST /api/v1/peers/:id/share-link` `{ client_config, ttl_secs? (60..=86400, default 900), passcode? }` -> `201 { token, expires_at, requires_passcode }` (stored exclusively in RAM; never written to SQLite).
+- `GET /api/v1/share/:token` (public) -> `200 { peer_id, peer_alias, tunnel_ip, expires_at, requires_passcode }` (preview-safe; does not consume).
+- `POST /api/v1/share/:token/claim` (public) `{ passcode? }` -> `200 { peer_id, peer_alias, tunnel_ip, client_config }` (atomically removes token on claim, or burns after 5 invalid passcodes).
+
+### Peer Traffic Quotas & `tc` Rate Limits
+- `PeerWithRuntime` adds `quota_bytes`, `quota_used_bytes`, `quota_exceeded`, `quota_exceeded_at`, `rate_limit_down_kbps`, `rate_limit_up_kbps`.
+- `POST /api/v1/peers` & `PATCH /api/v1/peers/:id` accept optional `quota_bytes` (`0` = unlimited), `rate_limit_down_kbps` / `rate_limit_up_kbps` (`0` = unlimited, or `64..=10000000`), and `PATCH` accepts `reset_quota: true` (resets baseline without erasing lifetime traffic counters).
+- Background sweep automatically disables quota-exceeded peers, removes them from `wg0`, and re-syncs routes, `tc` limits, and `nftables`.

@@ -11,7 +11,9 @@ pub mod ipam;
 pub mod peer_expiry;
 pub mod peer_traffic;
 pub mod routes;
+pub mod share_links;
 pub mod state;
+pub mod totp;
 pub mod wg;
 
 pub use routes::build_router;
@@ -22,9 +24,12 @@ use crate::{
 };
 
 pub async fn boot_reconcile(state: &AppState) {
-    // 1. Sweep any already-expired peers before bringing up wg0 / syncing nftables
+    // 1. Sweep any already-expired or quota-exceeded peers before bringing up wg0 / syncing nftables
     if let Err(err) = peer_expiry::sweep_expired_peers(state).await {
         tracing::warn!(error = %err, "Initial peer expiry sweep failed");
+    }
+    if let Err(err) = peer_expiry::sweep_quota_exceeded_peers(state).await {
+        tracing::warn!(error = %err, "Initial peer quota sweep failed");
     }
 
     // 2. Reconcile wg0 interface if configured in SQLite and currently down
@@ -40,6 +45,10 @@ pub async fn boot_reconcile(state: &AppState) {
                         let subnets = db::collect_active_routed_subnets(&enabled_peers);
                         if let Err(err) = state.wg.sync_routes(&iface.name, &subnets).await {
                             tracing::warn!(error = %err, "Failed to sync subnet routes on boot");
+                        }
+                        let limits = routes::peers::collect_active_rate_limits(&enabled_peers);
+                        if let Err(err) = state.wg.sync_rate_limits(&iface.name, &limits).await {
+                            tracing::warn!(error = %err, "Failed to sync tc rate limits on boot");
                         }
                     }
                 }
@@ -87,6 +96,14 @@ pub async fn boot_reconcile(state: &AppState) {
                                             error = %err,
                                             interface = %iface.name,
                                             "Failed to sync subnet routes during boot reconciliation"
+                                        );
+                                    }
+                                    let limits = routes::peers::collect_active_rate_limits(&enabled_peers);
+                                    if let Err(err) = state.wg.sync_rate_limits(&iface.name, &limits).await {
+                                        tracing::warn!(
+                                            error = %err,
+                                            interface = %iface.name,
+                                            "Failed to sync tc rate limits during boot reconciliation"
                                         );
                                     }
                                     tracing::info!(
@@ -166,6 +183,7 @@ mod tests {
             wg: wg.clone(),
             firewall: fw.clone(),
             flows,
+            share_links: Arc::new(share_links::ShareLinkStore::new()),
             driver_mode: "mock",
             secure_cookie: false,
             wg_conf_path: PathBuf::from("/tmp/wgscope-boot-test.conf"),

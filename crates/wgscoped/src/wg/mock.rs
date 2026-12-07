@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::error::AppError;
-use crate::wg::{InterfaceLinkState, PeerRuntimeStats, WgInterfaceSpec, WgPeerSpec, WireGuardDriver};
+use crate::wg::{
+    InterfaceLinkState, PeerRuntimeStats, WgInterfaceSpec, WgPeerRateLimit, WgPeerSpec,
+    WireGuardDriver,
+};
 
 #[derive(Debug, Default)]
 struct MockState {
@@ -13,6 +16,7 @@ struct MockState {
     address_cidr: String,
     peers: HashMap<String, WgPeerSpec>,
     routes: Vec<String>,
+    rate_limits: Vec<WgPeerRateLimit>,
     stats: HashMap<String, PeerRuntimeStats>,
     last_conf: String,
 }
@@ -39,6 +43,10 @@ impl MockWireGuardDriver {
         self.state.lock().unwrap().routes.clone()
     }
 
+    pub fn active_rate_limits(&self) -> Vec<WgPeerRateLimit> {
+        self.state.lock().unwrap().rate_limits.clone()
+    }
+
     pub fn peer_spec(&self, public_key: &str) -> Option<WgPeerSpec> {
         self.state.lock().unwrap().peers.get(public_key).cloned()
     }
@@ -56,6 +64,7 @@ impl MockWireGuardDriver {
         state.up = false;
         state.peers.clear();
         state.routes.clear();
+        state.rate_limits.clear();
         state.stats.clear();
     }
 }
@@ -140,6 +149,16 @@ impl WireGuardDriver for MockWireGuardDriver {
     async fn sync_routes(&self, _ifname: &str, subnets: &[String]) -> Result<(), AppError> {
         let mut state = self.state.lock().unwrap();
         state.routes = subnets.to_vec();
+        Ok(())
+    }
+
+    async fn sync_rate_limits(
+        &self,
+        _ifname: &str,
+        limits: &[WgPeerRateLimit],
+    ) -> Result<(), AppError> {
+        let mut state = self.state.lock().unwrap();
+        state.rate_limits = limits.to_vec();
         Ok(())
     }
 

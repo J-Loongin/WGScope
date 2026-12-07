@@ -11,7 +11,10 @@ use std::time::UNIX_EPOCH;
 use tokio::process::Command;
 
 use crate::error::AppError;
-use crate::wg::{InterfaceLinkState, PeerRuntimeStats, WgInterfaceSpec, WgPeerSpec, WireGuardDriver};
+use crate::wg::{
+    InterfaceLinkState, PeerRuntimeStats, WgInterfaceSpec, WgPeerRateLimit, WgPeerSpec,
+    WireGuardDriver,
+};
 
 pub struct LinuxWireGuardDriver {
     wg_conf_path: PathBuf,
@@ -411,6 +414,200 @@ impl WireGuardDriver for LinuxWireGuardDriver {
                     "Failed to install route {cidr} dev {ifname}: {}",
                     stderr.trim()
                 )));
+            }
+        }
+
+        Ok(())
+    }
+
+    async fn sync_rate_limits(
+        &self,
+        ifname: &str,
+        limits: &[WgPeerRateLimit],
+    ) -> Result<(), AppError> {
+        let link_check = Command::new("ip")
+            .args(["link", "show", "dev", ifname])
+            .output()
+            .await
+            .map_err(|e| AppError::internal(format!("Failed to check interface {ifname}: {e}")))?;
+        if !link_check.status.success() {
+            tracing::warn!(interface = %ifname, "Interface not present; skipping tc rate limit sync");
+            return Ok(());
+        }
+
+        // 1. Egress shaping (server -> peer, root HTB)
+        let del_root = Command::new("tc")
+            .args(["qdisc", "del", "dev", ifname, "root"])
+            .output()
+            .await
+            .map_err(|e| AppError::internal(format!("Failed to clear root tc qdisc: {e}")))?;
+        if !del_root.status.success() {
+            let stderr = String::from_utf8_lossy(&del_root.stderr);
+            if !stderr.contains("No such file or directory")
+                && !stderr.contains("Cannot delete qdisc with handle of zero")
+                && !stderr.contains("No such device")
+                && !stderr.contains("Invalid handle")
+            {
+                return Err(AppError::internal(format!(
+                    "Failed to reset root qdisc on {ifname}: {}",
+                    stderr.trim()
+                )));
+            }
+        }
+
+        let down_limits: Vec<(&str, u32)> = limits
+            .iter()
+            .filter_map(|lim| {
+                let kbps = lim.down_kbps.filter(|&v| v > 0)?;
+                let host = lim
+                    .tunnel_ip
+                    .split('/')
+                    .next()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())?;
+                Some((host, kbps))
+            })
+            .collect();
+
+        if !down_limits.is_empty() {
+            let out = Command::new("tc")
+                .args([
+                    "qdisc", "replace", "dev", ifname, "root", "handle", "1:", "htb", "default",
+                    "9999",
+                ])
+                .output()
+                .await
+                .map_err(|e| AppError::internal(format!("Failed to install root HTB qdisc: {e}")))?;
+            if !out.status.success() {
+                return Err(AppError::internal(format!(
+                    "tc root HTB qdisc failed on {ifname}: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                )));
+            }
+
+            let def_class = Command::new("tc")
+                .args([
+                    "class", "replace", "dev", ifname, "parent", "1:", "classid", "1:9999", "htb",
+                    "rate", "10gbit", "ceil", "10gbit",
+                ])
+                .output()
+                .await
+                .map_err(|e| AppError::internal(format!("Failed to create default HTB class: {e}")))?;
+            if !def_class.status.success() {
+                return Err(AppError::internal(format!(
+                    "tc default HTB class failed on {ifname}: {}",
+                    String::from_utf8_lossy(&def_class.stderr).trim()
+                )));
+            }
+
+            for (idx, (host, kbps)) in down_limits.iter().enumerate() {
+                let minor = format!("{:x}", 0x10 + idx);
+                let classid = format!("1:{minor}");
+                let rate = format!("{kbps}kbit");
+                let dst_cidr = format!("{host}/32");
+
+                let cls = Command::new("tc")
+                    .args([
+                        "class", "replace", "dev", ifname, "parent", "1:", "classid", &classid,
+                        "htb", "rate", &rate, "ceil", &rate,
+                    ])
+                    .output()
+                    .await
+                    .map_err(|e| AppError::internal(format!("Failed to add HTB class: {e}")))?;
+                if !cls.status.success() {
+                    return Err(AppError::internal(format!(
+                        "tc HTB class {classid} failed on {ifname}: {}",
+                        String::from_utf8_lossy(&cls.stderr).trim()
+                    )));
+                }
+
+                let flt = Command::new("tc")
+                    .args([
+                        "filter", "add", "dev", ifname, "protocol", "ip", "parent", "1:", "prio",
+                        "1", "u32", "match", "ip", "dst", &dst_cidr, "flowid", &classid,
+                    ])
+                    .output()
+                    .await
+                    .map_err(|e| AppError::internal(format!("Failed to add HTB u32 filter: {e}")))?;
+                if !flt.status.success() {
+                    return Err(AppError::internal(format!(
+                        "tc HTB filter failed on {ifname} for {dst_cidr}: {}",
+                        String::from_utf8_lossy(&flt.stderr).trim()
+                    )));
+                }
+            }
+        }
+
+        // 2. Ingress policing (peer -> server, clsact ingress pref 500 only; NEVER delete clsact)
+        let del_ing = Command::new("tc")
+            .args(["filter", "del", "dev", ifname, "ingress", "pref", "500"])
+            .output()
+            .await
+            .map_err(|e| AppError::internal(format!("Failed to clear ingress tc filters: {e}")))?;
+        if !del_ing.status.success() {
+            let stderr = String::from_utf8_lossy(&del_ing.stderr);
+            if !stderr.contains("No such file or directory")
+                && !stderr.contains("Cannot find specified filter")
+                && !stderr.contains("Invalid handle")
+                && !stderr.contains("No such device")
+            {
+                tracing::debug!(interface = %ifname, stderr = %stderr.trim(), "Ignored ingress filter cleanup output");
+            }
+        }
+
+        let up_limits: Vec<(&str, u32)> = limits
+            .iter()
+            .filter_map(|lim| {
+                let kbps = lim.up_kbps.filter(|&v| v > 0)?;
+                let host = lim
+                    .tunnel_ip
+                    .split('/')
+                    .next()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())?;
+                Some((host, kbps))
+            })
+            .collect();
+
+        if !up_limits.is_empty() {
+            let add_clsact = Command::new("tc")
+                .args(["qdisc", "add", "dev", ifname, "clsact"])
+                .output()
+                .await
+                .map_err(|e| AppError::internal(format!("Failed to ensure clsact qdisc: {e}")))?;
+            if !add_clsact.status.success() {
+                let stderr = String::from_utf8_lossy(&add_clsact.stderr);
+                if !stderr.contains("File exists") {
+                    return Err(AppError::internal(format!(
+                        "tc clsact qdisc failed on {ifname}: {}",
+                        stderr.trim()
+                    )));
+                }
+            }
+
+            for (host, kbps) in up_limits {
+                let rate = format!("{kbps}kbit");
+                let burst = ((u64::from(kbps) * 125) / 8).clamp(16_384, 1_048_576);
+                let burst_str = burst.to_string();
+                let src_cidr = format!("{host}/32");
+
+                let flt = Command::new("tc")
+                    .args([
+                        "filter", "add", "dev", ifname, "ingress", "pref", "500", "protocol", "ip",
+                        "u32", "match", "ip", "src", &src_cidr, "police", "rate", &rate, "burst",
+                        &burst_str, "drop", "flowid", ":1",
+                    ])
+                    .output()
+                    .await
+                    .map_err(|e| {
+                        AppError::internal(format!("Failed to add ingress police filter: {e}"))
+                    })?;
+                if !flt.status.success() {
+                    return Err(AppError::internal(format!(
+                        "tc ingress police filter failed on {ifname} for {src_cidr}: {}",
+                        String::from_utf8_lossy(&flt.stderr).trim()
+                    )));
+                }
             }
         }
 

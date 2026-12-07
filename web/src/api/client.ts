@@ -3,10 +3,13 @@ import type {
   AuditLogListResponse,
   AuthStatusResponse,
   AuthUserResponse,
+  ClaimShareLinkResponse,
   ConfigPreviewResponse,
   CreateGroupRequest,
   CreatePeerAclRequest,
   CreatePeerRequest,
+  CreateShareLinkRequest,
+  CreateShareLinkResponse,
   FirewallDropListResponse,
   FlowListResponse,
   FlowRange,
@@ -31,6 +34,9 @@ import type {
   PeerWithRuntime,
   RebuildInterfaceRequest,
   RotatePeerKeysRequest,
+  ShareLinkMetadata,
+  TotpEnableResponse,
+  TotpSetupResponse,
   UpdateGroupRequest,
   UpdateInterfaceRequest,
   UpdatePeerAclRequest,
@@ -114,15 +120,34 @@ export const api = {
       false,
     ),
 
-  login: (username: string, password: string): Promise<AuthUserResponse> =>
+  login: (username: string, password: string, totp_code?: string): Promise<AuthUserResponse> =>
     request<AuthUserResponse>(
       "/api/v1/auth/login",
       {
         method: "POST",
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({
+          username,
+          password,
+          ...(totp_code?.trim() ? { totp_code: totp_code.trim() } : {}),
+        }),
       },
       false,
     ),
+
+  setupTotp: (): Promise<TotpSetupResponse> =>
+    request<TotpSetupResponse>("/api/v1/auth/totp/setup", { method: "POST" }),
+
+  enableTotp: (code: string): Promise<TotpEnableResponse> =>
+    request<TotpEnableResponse>("/api/v1/auth/totp/enable", {
+      method: "POST",
+      body: JSON.stringify({ code: code.trim() }),
+    }),
+
+  disableTotp: (password: string, code: string): Promise<void> =>
+    request<void>("/api/v1/auth/totp/disable", {
+      method: "POST",
+      body: JSON.stringify({ password, code: code.trim() }),
+    }),
 
   logout: (): Promise<void> => request<void>("/api/v1/auth/logout", { method: "POST" }, false),
 
@@ -187,6 +212,28 @@ export const api = {
       method: "POST",
       ...(payload ? { body: JSON.stringify(payload) } : {}),
     }),
+
+  createShareLink: (
+    id: string,
+    payload: CreateShareLinkRequest,
+  ): Promise<CreateShareLinkResponse> =>
+    request<CreateShareLinkResponse>(`/api/v1/peers/${encodeURIComponent(id)}/share-link`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  inspectShareLink: (token: string): Promise<ShareLinkMetadata> =>
+    request<ShareLinkMetadata>(`/api/v1/share/${encodeURIComponent(token)}`, {}, false),
+
+  claimShareLink: (token: string, passcode?: string): Promise<ClaimShareLinkResponse> =>
+    request<ClaimShareLinkResponse>(
+      `/api/v1/share/${encodeURIComponent(token)}/claim`,
+      {
+        method: "POST",
+        body: JSON.stringify(passcode?.trim() ? { passcode: passcode.trim() } : {}),
+      },
+      false,
+    ),
 
   deletePeer: (id: string): Promise<void> =>
     request<void>(`/api/v1/peers/${encodeURIComponent(id)}`, {

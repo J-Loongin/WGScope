@@ -11,8 +11,11 @@ import {
   Save,
   ServerCog,
   Shield,
+  ShieldCheck,
+  Smartphone,
   X,
 } from "lucide-react";
+import QRCode from "qrcode";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, api } from "../api/client.ts";
 import type { InterfaceResponse } from "../api/types.ts";
@@ -60,6 +63,22 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwSuccess, setPwSuccess] = useState<string | null>(null);
 
+  // Two-Factor Authentication (TOTP) state
+  const [totpEnabled, setTotpEnabled] = useState(false);
+  const [totpSetupData, setTotpSetupData] = useState<{
+    secret: string;
+    otpauth_uri: string;
+    qrDataUrl: string | null;
+  } | null>(null);
+  const [totpVerifyCode, setTotpVerifyCode] = useState("");
+  const [totpRecoveryCodes, setTotpRecoveryCodes] = useState<string[] | null>(null);
+  const [copiedRecovery, setCopiedRecovery] = useState(false);
+  const [disableTotpPassword, setDisableTotpPassword] = useState("");
+  const [disableTotpCode, setDisableTotpCode] = useState("");
+  const [totpSubmitting, setTotpSubmitting] = useState(false);
+  const [totpError, setTotpError] = useState<string | null>(null);
+  const [totpNotice, setTotpNotice] = useState<string | null>(null);
+
   const syncFormFromInterface = useCallback((data: InterfaceResponse) => {
     setIface(data);
     setAddressCidr(data.address_cidr || "10.88.0.1/24");
@@ -75,8 +94,14 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
 
   const loadInterface = useCallback(async () => {
     try {
-      const data = await api.getInterface();
+      const [data, authStatus] = await Promise.all([
+        api.getInterface(),
+        api.getAuthStatus().catch(() => null),
+      ]);
       syncFormFromInterface(data);
+      if (authStatus) {
+        setTotpEnabled(Boolean(authStatus.totp_enabled));
+      }
       setError(null);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -259,6 +284,89 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
       }
     } finally {
       setPwSubmitting(false);
+    }
+  }
+
+  async function handleStartTotpSetup() {
+    setTotpError(null);
+    setTotpNotice(null);
+    setTotpRecoveryCodes(null);
+    setTotpSubmitting(true);
+    try {
+      const res = await api.setupTotp();
+      const qrDataUrl = await QRCode.toDataURL(res.otpauth_uri, {
+        errorCorrectionLevel: "M",
+        margin: 2,
+        width: 200,
+        color: { dark: "#09090b", light: "#ffffff" },
+      }).catch(() => null);
+      setTotpSetupData({
+        secret: res.secret,
+        otpauth_uri: res.otpauth_uri,
+        qrDataUrl,
+      });
+      setTotpVerifyCode("");
+    } catch (err) {
+      setTotpError(err instanceof ApiError ? err.message : "Failed to initialize TOTP setup.");
+    } finally {
+      setTotpSubmitting(false);
+    }
+  }
+
+  async function handleEnableTotp(e: FormEvent) {
+    e.preventDefault();
+    setTotpError(null);
+    if (!totpVerifyCode.trim()) {
+      setTotpError("Enter the 6-digit code from your authenticator app.");
+      return;
+    }
+    setTotpSubmitting(true);
+    try {
+      const res = await api.enableTotp(totpVerifyCode);
+      setTotpEnabled(true);
+      setTotpSetupData(null);
+      setTotpVerifyCode("");
+      setTotpRecoveryCodes(res.recovery_codes);
+      setTotpNotice("Two-factor authentication enabled. Save your one-time recovery codes now.");
+    } catch (err) {
+      setTotpError(err instanceof ApiError ? err.message : "Failed to verify TOTP code.");
+    } finally {
+      setTotpSubmitting(false);
+    }
+  }
+
+  async function handleDisableTotp(e: FormEvent) {
+    e.preventDefault();
+    setTotpError(null);
+    setTotpNotice(null);
+    if (!disableTotpPassword || !disableTotpCode.trim()) {
+      setTotpError("Both your admin password and a current 2FA/recovery code are required.");
+      return;
+    }
+    setTotpSubmitting(true);
+    try {
+      await api.disableTotp(disableTotpPassword, disableTotpCode);
+      setTotpEnabled(false);
+      setTotpRecoveryCodes(null);
+      setDisableTotpPassword("");
+      setDisableTotpCode("");
+      setTotpNotice("Two-factor authentication has been disabled.");
+    } catch (err) {
+      setTotpError(err instanceof ApiError ? err.message : "Failed to disable TOTP.");
+    } finally {
+      setTotpSubmitting(false);
+    }
+  }
+
+  async function handleCopyRecoveryCodes() {
+    if (!totpRecoveryCodes) return;
+    const text = totpRecoveryCodes.join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedRecovery(true);
+      setTimeout(() => setCopiedRecovery(false), 2000);
+    } catch {
+      // Fallback ignored
     }
   }
 
@@ -734,6 +842,206 @@ export function InterfaceSettingsPage({ onInterfaceUpdated }: InterfaceSettingsP
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Two-Factor Authentication (TOTP) */}
+      <div className="rounded-xl border border-subtle bg-surface p-6 shadow-xs dark:shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-4">
+          <div className="flex items-center gap-3">
+            <div className="rounded-lg border border-subtle bg-surface-subtle p-2 text-emerald-600 dark:text-emerald-400">
+              <Smartphone className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold text-primary">
+                  Two-Factor Authentication (TOTP)
+                </h2>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                    totpEnabled
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "border-strong bg-surface-subtle text-secondary"
+                  }`}
+                >
+                  {totpEnabled ? "Enabled" : "Not Enabled"}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-secondary">
+                Protect admin sign-in with an RFC 6238 authenticator app and single-use recovery
+                codes.
+              </p>
+            </div>
+          </div>
+
+          {!totpEnabled && !totpSetupData && (
+            <button
+              type="button"
+              disabled={totpSubmitting}
+              onClick={() => void handleStartTotpSetup()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {totpSubmitting ? "Preparing..." : "Enable 2FA"}
+            </button>
+          )}
+        </div>
+
+        <div className="mt-5 space-y-4">
+          {totpError && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-200">
+              {totpError}
+            </div>
+          )}
+          {totpNotice && (
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-700 dark:text-emerald-200">
+              {totpNotice}
+            </div>
+          )}
+
+          {totpRecoveryCodes && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                    One-Time Recovery Codes
+                  </h3>
+                  <p className="mt-0.5 text-xs text-amber-900 dark:text-amber-100">
+                    Store these safely. Each code works once if you lose access to your
+                    authenticator.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyRecoveryCodes()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-strong bg-surface px-3 py-1.5 text-xs font-medium text-primary hover:bg-surface-hover"
+                >
+                  {copiedRecovery ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedRecovery ? "Copied" : "Copy All"}
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {totpRecoveryCodes.map((code) => (
+                  <div
+                    key={code}
+                    className="rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-center font-mono text-xs font-semibold text-primary"
+                  >
+                    {code}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {!totpEnabled && totpSetupData && (
+            <form
+              onSubmit={handleEnableTotp}
+              className="grid gap-5 rounded-xl border border-subtle bg-surface-subtle p-4 md:grid-cols-[200px_1fr]"
+            >
+              <div className="flex flex-col items-center justify-center rounded-lg border border-subtle bg-surface p-3">
+                {totpSetupData.qrDataUrl ? (
+                  <div className="rounded bg-white p-1.5">
+                    <img
+                      src={totpSetupData.qrDataUrl}
+                      alt="TOTP QR code"
+                      className="h-[168px] w-[168px]"
+                    />
+                  </div>
+                ) : (
+                  <span className="text-xs text-muted">QR unavailable</span>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <div className="text-xs font-medium text-secondary">
+                    1. Scan the QR code with Google Authenticator, 1Password, or Bitwarden, or enter
+                    this secret manually:
+                  </div>
+                  <div className="mt-1.5 break-all rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-xs font-semibold text-primary">
+                    {totpSetupData.secret}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="totp-verify-code"
+                    className="mb-1.5 block text-xs font-medium text-secondary"
+                  >
+                    2. Enter the 6-digit verification code to activate:
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id="totp-verify-code"
+                      type="text"
+                      inputMode="numeric"
+                      value={totpVerifyCode}
+                      onChange={(e) => setTotpVerifyCode(e.target.value)}
+                      placeholder="123456"
+                      className="w-44 rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-sm text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={totpSubmitting}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      {totpSubmitting ? "Activating..." : "Verify & Enable"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTotpSetupData(null);
+                        setTotpError(null);
+                      }}
+                      className="rounded-lg border border-subtle bg-surface px-3 py-2 text-xs font-medium text-secondary hover:text-primary"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {totpEnabled && (
+            <form
+              onSubmit={handleDisableTotp}
+              className="space-y-3 rounded-xl border border-subtle bg-surface-subtle p-4"
+            >
+              <div className="text-xs font-medium text-primary">
+                Disable Two-Factor Authentication
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input
+                  type="password"
+                  value={disableTotpPassword}
+                  onChange={(e) => setDisableTotpPassword(e.target.value)}
+                  placeholder="Current admin password"
+                  className="w-full rounded-lg border border-subtle bg-input px-3 py-2 text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={disableTotpCode}
+                  onChange={(e) => setDisableTotpCode(e.target.value)}
+                  placeholder="6-digit TOTP or recovery code"
+                  className="w-full rounded-lg border border-subtle bg-input px-3 py-2 font-mono text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={totpSubmitting}
+                  className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300"
+                >
+                  {totpSubmitting ? "Disabling..." : "Disable 2FA"}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
       </div>
 
       {/* Redacted wg0.conf Preview Modal */}

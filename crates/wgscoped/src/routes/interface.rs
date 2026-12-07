@@ -206,6 +206,8 @@ pub async fn update_interface(
         .await?;
     let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
     state.wg.sync_routes(&updated.name, &active_subnets).await?;
+    let active_limits = crate::routes::peers::collect_active_rate_limits(&enabled_peers);
+    state.wg.sync_rate_limits(&updated.name, &active_limits).await?;
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
 
     db::insert_audit_log(
@@ -340,6 +342,8 @@ pub async fn rebuild_interface(
         .await?;
     let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
     state.wg.sync_routes(&updated.name, &active_subnets).await?;
+    let active_limits = crate::routes::peers::collect_active_rate_limits(&enabled_peers);
+    state.wg.sync_rate_limits(&updated.name, &active_limits).await?;
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
     if let Err(err) = state.flows.attach(&updated.name) {
         tracing::warn!(error = %err, interface = %updated.name, "Failed to attach flow collector after interface rebuild");

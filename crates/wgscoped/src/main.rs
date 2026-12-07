@@ -9,6 +9,7 @@ use wgscoped::{
     firewall_drops,
     flow::{self, FlowCollector, mock::MockFlowCollector},
     peer_expiry, routes,
+    share_links::ShareLinkStore,
     state::AppState,
     wg::{WireGuardDriver, mock::MockWireGuardDriver},
 };
@@ -60,6 +61,7 @@ async fn run_serve(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         wg,
         firewall,
         flows,
+        share_links: Arc::new(ShareLinkStore::new()),
         driver_mode,
         secure_cookie: args.secure_cookie,
         wg_conf_path: args.wg_conf,

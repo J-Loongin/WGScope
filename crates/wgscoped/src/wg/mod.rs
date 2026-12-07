@@ -42,6 +42,13 @@ pub struct WgInterfaceSpec {
     pub mtu: u16,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WgPeerRateLimit {
+    pub tunnel_ip: String,
+    pub down_kbps: Option<u32>,
+    pub up_kbps: Option<u32>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct PeerRuntimeStats {
     pub endpoint: Option<String>,
@@ -83,6 +90,12 @@ pub trait WireGuardDriver: Send + Sync {
     ) -> Result<(), AppError>;
 
     async fn sync_routes(&self, ifname: &str, subnets: &[String]) -> Result<(), AppError>;
+
+    async fn sync_rate_limits(
+        &self,
+        ifname: &str,
+        limits: &[WgPeerRateLimit],
+    ) -> Result<(), AppError>;
 
     async fn peer_stats(
         &self,

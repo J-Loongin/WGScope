@@ -9,6 +9,8 @@ use serde::Serialize;
 pub enum ErrorCode {
     Unauthorized,
     InvalidCredentials,
+    TotpRequired,
+    InvalidTotpCode,
     AlreadyInitialized,
     ValidationError,
     NotFound,
@@ -23,6 +25,8 @@ impl ErrorCode {
         match self {
             Self::Unauthorized => "UNAUTHORIZED",
             Self::InvalidCredentials => "INVALID_CREDENTIALS",
+            Self::TotpRequired => "TOTP_REQUIRED",
+            Self::InvalidTotpCode => "INVALID_TOTP_CODE",
             Self::AlreadyInitialized => "ALREADY_INITIALIZED",
             Self::ValidationError => "VALIDATION_ERROR",
             Self::NotFound => "NOT_FOUND",
@@ -60,6 +64,22 @@ impl AppError {
             StatusCode::UNAUTHORIZED,
             ErrorCode::InvalidCredentials,
             "Invalid username or password",
+        )
+    }
+
+    pub fn totp_required() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::TotpRequired,
+            "Two-factor authentication code required",
+        )
+    }
+
+    pub fn invalid_totp() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::InvalidTotpCode,
+            "Invalid two-factor authentication or recovery code",
         )
     }
 

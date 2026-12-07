@@ -81,6 +81,8 @@ pub async fn sweep_expired_peers(state: &AppState) -> Result<usize, AppError> {
         }
         let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
         state.wg.sync_routes(&iface.name, &active_subnets).await?;
+        let active_limits = crate::routes::peers::collect_active_rate_limits(&enabled_peers);
+        state.wg.sync_rate_limits(&iface.name, &active_limits).await?;
     }
 
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
@@ -102,6 +104,96 @@ pub async fn sweep_expired_peers(state: &AppState) -> Result<usize, AppError> {
     Ok(expired_peers.len())
 }
 
+pub async fn sweep_quota_exceeded_peers(state: &AppState) -> Result<usize, AppError> {
+    let candidates = db::list_enabled_peers_with_quota(&state.db).await?;
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+
+    let iface = db::get_interface(&state.db).await?;
+    if iface.configured {
+        if let Err(err) =
+            peer_traffic::sync_peer_traffic_counters(&state.db, state.wg.as_ref(), &iface.name)
+                .await
+        {
+            tracing::warn!(
+                error = %err,
+                interface = %iface.name,
+                "Failed to sync peer traffic counters during quota sweep"
+            );
+        }
+    }
+
+    let refreshed = db::list_enabled_peers_with_quota(&state.db).await?;
+    let exceeded_peers: Vec<db::PeerRow> = refreshed
+        .into_iter()
+        .filter(|p| {
+            let Some(limit) = p.quota_bytes.filter(|&q| q > 0) else {
+                return false;
+            };
+            let total = p.total_rx_bytes.saturating_add(p.total_tx_bytes).max(0);
+            let used = total.saturating_sub(p.quota_base_bytes.max(0));
+            used >= limit
+        })
+        .collect();
+
+    if exceeded_peers.is_empty() {
+        return Ok(0);
+    }
+
+    let now_iso = db::format_utc(db::now_utc());
+    let mut tx = state.db.begin().await?;
+    for peer in &exceeded_peers {
+        sqlx::query(
+            "UPDATE peers
+             SET enabled = 0, quota_exceeded_at = ?, last_kernel_rx_bytes = 0, last_kernel_tx_bytes = 0, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(&now_iso)
+        .bind(&now_iso)
+        .bind(&peer.id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    if iface.configured {
+        let enabled_peers = db::list_enabled_peers(&state.db).await?;
+        let rendered = config_render::render_server_config(&iface, &enabled_peers, false);
+        for peer in &exceeded_peers {
+            state
+                .wg
+                .remove_peer(&iface.name, &peer.public_key, &rendered)
+                .await?;
+        }
+        let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
+        state.wg.sync_routes(&iface.name, &active_subnets).await?;
+        let active_limits = crate::routes::peers::collect_active_rate_limits(&enabled_peers);
+        state.wg.sync_rate_limits(&iface.name, &active_limits).await?;
+    }
+
+    firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
+
+    for peer in &exceeded_peers {
+        let total = peer.total_rx_bytes.saturating_add(peer.total_tx_bytes).max(0);
+        let used = total.saturating_sub(peer.quota_base_bytes.max(0));
+        db::insert_audit_log(
+            &state.db,
+            "system",
+            "peer.quota_exceeded",
+            &format!("{} ({})", peer.alias, peer.tunnel_ip),
+            serde_json::json!({
+                "peer_id": peer.id,
+                "quota_bytes": peer.quota_bytes,
+                "used_bytes": used,
+            }),
+        )
+        .await?;
+    }
+
+    Ok(exceeded_peers.len())
+}
+
 pub async fn run_peer_expiry_loop(state: AppState) {
     let interval_secs = state.peer_expiry_check_secs.max(1);
     let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
@@ -117,6 +209,18 @@ pub async fn run_peer_expiry_loop(state: AppState) {
             Ok(_) => {}
             Err(err) => {
                 tracing::warn!(error = %err, "Peer expiry sweep failed");
+            }
+        }
+        match sweep_quota_exceeded_peers(&state).await {
+            Ok(count) if count > 0 => {
+                tracing::info!(
+                    revoked_count = count,
+                    "Revoked quota-exceeded WireGuard peers"
+                );
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "Peer quota sweep failed");
             }
         }
     }
@@ -158,6 +262,7 @@ mod tests {
             wg: wg.clone(),
             firewall: fw.clone(),
             flows,
+            share_links: Arc::new(crate::share_links::ShareLinkStore::new()),
             driver_mode: "mock",
             secure_cookie: false,
             wg_conf_path: PathBuf::from("/tmp/wgscope-test-wg0.conf"),

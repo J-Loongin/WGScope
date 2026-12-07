@@ -19,6 +19,16 @@ export interface AuthStatusResponse {
   initialized: boolean;
   authenticated: boolean;
   username: string | null;
+  totp_enabled?: boolean;
+}
+
+export interface TotpSetupResponse {
+  secret: string;
+  otpauth_uri: string;
+}
+
+export interface TotpEnableResponse {
+  recovery_codes: string[];
 }
 
 export interface AuthUserResponse {
@@ -169,6 +179,12 @@ export interface PeerWithRuntime {
   expired: boolean;
   lifetime_rx_bytes: number;
   lifetime_tx_bytes: number;
+  quota_bytes: number | null;
+  quota_used_bytes: number;
+  quota_exceeded: boolean;
+  quota_exceeded_at: string | null;
+  rate_limit_down_kbps: number | null;
+  rate_limit_up_kbps: number | null;
   created_at: string;
   updated_at: string;
   runtime: PeerRuntime;
@@ -188,6 +204,9 @@ export interface CreatePeerRequest {
   persistent_keepalive?: number;
   enable_preshared_key?: boolean;
   expires_at?: string | null;
+  quota_bytes?: number | null;
+  rate_limit_down_kbps?: number | null;
+  rate_limit_up_kbps?: number | null;
 }
 
 export interface UpdatePeerRequest {
@@ -199,12 +218,43 @@ export interface UpdatePeerRequest {
   persistent_keepalive?: number;
   enabled?: boolean;
   expires_at?: string | null;
+  quota_bytes?: number | null;
+  reset_quota?: boolean;
+  rate_limit_down_kbps?: number | null;
+  rate_limit_up_kbps?: number | null;
 }
 
 export interface RotatePeerKeysRequest {
   enable_preshared_key?: boolean;
   client_allowed_ips?: string;
   sync_advertised_subnets?: boolean;
+}
+
+export interface CreateShareLinkRequest {
+  client_config: string;
+  ttl_secs?: number;
+  passcode?: string;
+}
+
+export interface CreateShareLinkResponse {
+  token: string;
+  expires_at: string;
+  requires_passcode: boolean;
+}
+
+export interface ShareLinkMetadata {
+  peer_id: string;
+  peer_alias: string;
+  tunnel_ip: string;
+  expires_at: string;
+  requires_passcode: boolean;
+}
+
+export interface ClaimShareLinkResponse {
+  peer_id: string;
+  peer_alias: string;
+  tunnel_ip: string;
+  client_config: string;
 }
 
 export interface ProvisioningPayload {

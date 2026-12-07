@@ -7,6 +7,7 @@ pub mod health;
 pub mod interface;
 pub mod overview;
 pub mod peers;
+pub mod shares;
 
 use axum::{
     Router,
@@ -31,6 +32,9 @@ pub fn api_router() -> Router<AppState> {
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/password", post(auth::change_password))
+        .route("/auth/totp/setup", post(auth::setup_totp))
+        .route("/auth/totp/enable", post(auth::enable_totp))
+        .route("/auth/totp/disable", post(auth::disable_totp))
         .route("/overview", get(overview::get_overview))
         .route(
             "/interface",
@@ -47,6 +51,15 @@ pub fn api_router() -> Router<AppState> {
             patch(peers::update_peer).delete(peers::delete_peer),
         )
         .route("/peers/{id}/rotate-keys", post(peers::rotate_keys))
+        .route("/peers/{id}/share-link", post(shares::create_share_link))
+        .route(
+            "/share/{token}",
+            get(shares::inspect_share_link),
+        )
+        .route(
+            "/share/{token}/claim",
+            post(shares::claim_share_link),
+        )
         .route("/audit-logs", get(audit::list_audit_logs))
         .route("/flows/status", get(flows::get_flow_status))
         .route("/flows/summary", get(flows::get_flow_summary))

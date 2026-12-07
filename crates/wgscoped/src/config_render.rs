@@ -166,6 +166,11 @@ mod tests {
             total_tx_bytes: 0,
             last_kernel_rx_bytes: 0,
             last_kernel_tx_bytes: 0,
+            quota_bytes: None,
+            quota_base_bytes: 0,
+            quota_exceeded_at: None,
+            rate_limit_down_kbps: None,
+            rate_limit_up_kbps: None,
             created_at: "2026-12-07T00:00:00Z".into(),
             updated_at: "2026-12-07T00:00:00Z".into(),
         };

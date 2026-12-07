@@ -17,7 +17,7 @@ use crate::{
     firewall, ipam, peer_expiry, peer_traffic,
     routes::interface::peers_to_wg_specs,
     state::AppState,
-    wg::{PeerRuntimeStats, WgPeerSpec},
+    wg::{PeerRuntimeStats, WgPeerRateLimit, WgPeerSpec},
 };
 
 const ONE_TIME_WARNING: &str = "Client private key is generated once and is not stored on the server. Save or scan this configuration now.";
@@ -55,9 +55,65 @@ pub struct PeerWithRuntime {
     pub expired: bool,
     pub lifetime_rx_bytes: u64,
     pub lifetime_tx_bytes: u64,
+    pub quota_bytes: Option<i64>,
+    pub quota_used_bytes: u64,
+    pub quota_exceeded: bool,
+    pub quota_exceeded_at: Option<String>,
+    pub rate_limit_down_kbps: Option<u32>,
+    pub rate_limit_up_kbps: Option<u32>,
     pub created_at: String,
     pub updated_at: String,
     pub runtime: PeerRuntimeDto,
+}
+
+pub fn collect_active_rate_limits(enabled_peers: &[db::PeerRow]) -> Vec<WgPeerRateLimit> {
+    enabled_peers
+        .iter()
+        .filter_map(|p| {
+            let down_kbps = p
+                .rate_limit_down_kbps
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|&v| v > 0);
+            let up_kbps = p
+                .rate_limit_up_kbps
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|&v| v > 0);
+            if down_kbps.is_none() && up_kbps.is_none() {
+                return None;
+            }
+            Some(WgPeerRateLimit {
+                tunnel_ip: p.tunnel_ip.clone(),
+                down_kbps,
+                up_kbps,
+            })
+        })
+        .collect()
+}
+
+fn validate_quota_bytes(raw: Option<i64>) -> Result<Option<i64>, AppError> {
+    match raw {
+        None | Some(0) => Ok(None),
+        Some(v) if v > 0 => Ok(Some(v)),
+        Some(_) => Err(AppError::validation(
+            "quota_bytes must be positive or 0/null for unlimited",
+        )),
+    }
+}
+
+fn validate_rate_limit_kbps(raw: Option<u32>, label: &str) -> Result<Option<i64>, AppError> {
+    match raw {
+        None | Some(0) => Ok(None),
+        Some(v) if (64..=10_000_000).contains(&v) => Ok(Some(i64::from(v))),
+        Some(_) => Err(AppError::validation(format!(
+            "{label} must be 0 (unlimited) or between 64 and 10000000 Kbps"
+        ))),
+    }
+}
+
+pub fn compute_quota_used_bytes(peer: &db::PeerRow, lifetime_rx: u64, lifetime_tx: u64) -> u64 {
+    let total = lifetime_rx.saturating_add(lifetime_tx);
+    let base = u64::try_from(peer.quota_base_bytes.max(0)).unwrap_or(0);
+    total.saturating_sub(base)
 }
 
 #[derive(Serialize)]
@@ -126,6 +182,12 @@ pub fn build_peer_with_runtime_and_groups(
     let now_dt = DateTime::from_timestamp(now_epoch, 0).unwrap_or_else(db::now_utc);
     let expired = peer_expiry::is_peer_expired(peer.expires_at.as_deref(), now_dt);
     let (lifetime_rx_bytes, lifetime_tx_bytes) = peer_traffic::compute_lifetime_bytes(peer, stats);
+    let quota_used_bytes = compute_quota_used_bytes(peer, lifetime_rx_bytes, lifetime_tx_bytes);
+    let quota_exceeded = peer.quota_exceeded_at.is_some()
+        || peer
+            .quota_bytes
+            .filter(|&q| q > 0)
+            .is_some_and(|q| quota_used_bytes >= q as u64);
 
     PeerWithRuntime {
         id: peer.id.clone(),
@@ -143,6 +205,18 @@ pub fn build_peer_with_runtime_and_groups(
         expired,
         lifetime_rx_bytes,
         lifetime_tx_bytes,
+        quota_bytes: peer.quota_bytes.filter(|&q| q > 0),
+        quota_used_bytes,
+        quota_exceeded,
+        quota_exceeded_at: peer.quota_exceeded_at.clone(),
+        rate_limit_down_kbps: peer
+            .rate_limit_down_kbps
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|&v| v > 0),
+        rate_limit_up_kbps: peer
+            .rate_limit_up_kbps
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|&v| v > 0),
         created_at: peer.created_at.clone(),
         updated_at: peer.updated_at.clone(),
         runtime,
@@ -322,6 +396,9 @@ pub struct CreatePeerRequest {
     pub persistent_keepalive: Option<i64>,
     pub enable_preshared_key: Option<bool>,
     pub expires_at: Option<String>,
+    pub quota_bytes: Option<i64>,
+    pub rate_limit_down_kbps: Option<u32>,
+    pub rate_limit_up_kbps: Option<u32>,
 }
 
 pub async fn create_peer(
@@ -402,6 +479,11 @@ pub async fn create_peer(
         Some(raw) => Some(peer_expiry::parse_future_expires_at(&raw, now_dt)?),
         None => None,
     };
+    let quota_bytes = validate_quota_bytes(req.quota_bytes)?;
+    let rate_limit_down_kbps =
+        validate_rate_limit_kbps(req.rate_limit_down_kbps, "rate_limit_down_kbps")?;
+    let rate_limit_up_kbps =
+        validate_rate_limit_kbps(req.rate_limit_up_kbps, "rate_limit_up_kbps")?;
 
     // Generated in memory ONLY; client_kp.private_key is NEVER persisted or logged.
     let client_kp = crypto::generate_x25519_keypair();
@@ -415,7 +497,7 @@ pub async fn create_peer(
     let now = db::format_utc(now_dt);
 
     sqlx::query(
-        "INSERT INTO peers (id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, routed_subnets, persistent_keepalive, enabled, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+        "INSERT INTO peers (id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, routed_subnets, persistent_keepalive, enabled, expires_at, quota_bytes, quota_base_bytes, quota_exceeded_at, rate_limit_down_kbps, rate_limit_up_kbps, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, NULL, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&alias)
@@ -427,6 +509,9 @@ pub async fn create_peer(
     .bind(&routed_subnets_csv)
     .bind(persistent_keepalive)
     .bind(&expires_at)
+    .bind(quota_bytes)
+    .bind(rate_limit_down_kbps)
+    .bind(rate_limit_up_kbps)
     .bind(&now)
     .bind(&now)
     .execute(&state.db)
@@ -452,6 +537,8 @@ pub async fn create_peer(
     state.wg.upsert_peer(&iface.name, &wg_spec, &rendered).await?;
     let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
     state.wg.sync_routes(&iface.name, &active_subnets).await?;
+    let active_limits = collect_active_rate_limits(&enabled_peers);
+    state.wg.sync_rate_limits(&iface.name, &active_limits).await?;
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
 
     db::insert_audit_log(
@@ -464,6 +551,9 @@ pub async fn create_peer(
             "expires_at": created.expires_at,
             "routed_subnets": routed_subnets_vec,
             "group_ids": group_ids,
+            "quota_bytes": created.quota_bytes,
+            "rate_limit_down_kbps": created.rate_limit_down_kbps,
+            "rate_limit_up_kbps": created.rate_limit_up_kbps,
         }),
     )
     .await?;
@@ -518,6 +608,10 @@ pub struct UpdatePeerRequest {
     pub enabled: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub expires_at: Option<Option<String>>,
+    pub quota_bytes: Option<i64>,
+    pub reset_quota: Option<bool>,
+    pub rate_limit_down_kbps: Option<u32>,
+    pub rate_limit_up_kbps: Option<u32>,
 }
 
 pub async fn update_peer(
@@ -579,7 +673,68 @@ pub async fn update_peer(
         ));
     }
 
+    let rate_limit_down_kbps = match req.rate_limit_down_kbps {
+        Some(raw) => validate_rate_limit_kbps(Some(raw), "rate_limit_down_kbps")?,
+        None => existing.rate_limit_down_kbps,
+    };
+    let rate_limit_up_kbps = match req.rate_limit_up_kbps {
+        Some(raw) => validate_rate_limit_kbps(Some(raw), "rate_limit_up_kbps")?,
+        None => existing.rate_limit_up_kbps,
+    };
+
+    let next_quota_bytes = match req.quota_bytes {
+        Some(raw) => validate_quota_bytes(Some(raw))?,
+        None => existing.quota_bytes.filter(|&q| q > 0),
+    };
+    let reset_quota = req.reset_quota.unwrap_or(false);
+
     let iface = db::get_interface(&state.db).await?;
+    let disabling = existing.enabled && !enabled;
+    if (disabling || reset_quota) && iface.configured {
+        if let Err(err) = peer_traffic::sync_peer_traffic_counters(
+            &state.db,
+            state.wg.as_ref(),
+            &iface.name,
+        )
+        .await
+        {
+            tracing::warn!(
+                error = %err,
+                interface = %iface.name,
+                "Failed to snapshot peer traffic counters during peer update"
+            );
+        }
+    }
+
+    let fresh_peer = db::get_peer_by_id(&state.db, &id)
+        .await?
+        .ok_or_else(|| AppError::not_found("Peer not found"))?;
+    let total_lifetime = fresh_peer
+        .total_rx_bytes
+        .saturating_add(fresh_peer.total_tx_bytes)
+        .max(0);
+    let quota_base_bytes = if reset_quota {
+        total_lifetime
+    } else {
+        fresh_peer.quota_base_bytes
+    };
+    let current_used = total_lifetime.saturating_sub(quota_base_bytes);
+    let quota_exceeded_at = if reset_quota {
+        None
+    } else {
+        match next_quota_bytes {
+            None => None,
+            Some(limit) if current_used < limit => None,
+            Some(_) => fresh_peer.quota_exceeded_at.clone(),
+        }
+    };
+
+    if req.enabled == Some(true) && quota_exceeded_at.is_some() {
+        return Err(AppError::validation(
+            "Cannot enable a peer whose traffic quota is exceeded unless quota is reset or increased",
+        ));
+    }
+
     let routed_subnets_csv = match req.routed_subnets {
         Some(raw) => {
             let all_peers = db::list_peers(&state.db).await?;
@@ -600,27 +755,10 @@ pub async fn update_peer(
         None => None,
     };
 
-    let disabling = existing.enabled && !enabled;
-    if disabling && iface.configured {
-        if let Err(err) = peer_traffic::sync_peer_traffic_counters(
-            &state.db,
-            state.wg.as_ref(),
-            &iface.name,
-        )
-        .await
-        {
-            tracing::warn!(
-                error = %err,
-                interface = %iface.name,
-                "Failed to snapshot peer traffic counters prior to disabling peer"
-            );
-        }
-    }
-
     let now = db::format_utc(now_dt);
     if enabled {
         sqlx::query(
-            "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, routed_subnets = ?, persistent_keepalive = ?, enabled = ?, expires_at = ?, updated_at = ? WHERE id = ?",
+            "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, routed_subnets = ?, persistent_keepalive = ?, enabled = ?, expires_at = ?, quota_bytes = ?, quota_base_bytes = ?, quota_exceeded_at = ?, rate_limit_down_kbps = ?, rate_limit_up_kbps = ?, updated_at = ? WHERE id = ?",
         )
         .bind(&alias)
         .bind(&remark)
@@ -629,13 +767,18 @@ pub async fn update_peer(
         .bind(persistent_keepalive)
         .bind(enabled)
         .bind(&expires_at)
+        .bind(next_quota_bytes)
+        .bind(quota_base_bytes)
+        .bind(&quota_exceeded_at)
+        .bind(rate_limit_down_kbps)
+        .bind(rate_limit_up_kbps)
         .bind(&now)
         .bind(&id)
         .execute(&state.db)
         .await?;
     } else {
         sqlx::query(
-            "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, routed_subnets = ?, persistent_keepalive = ?, enabled = ?, expires_at = ?, last_kernel_rx_bytes = 0, last_kernel_tx_bytes = 0, updated_at = ? WHERE id = ?",
+            "UPDATE peers SET alias = ?, remark = ?, client_allowed_ips = ?, routed_subnets = ?, persistent_keepalive = ?, enabled = ?, expires_at = ?, quota_bytes = ?, quota_base_bytes = ?, quota_exceeded_at = ?, rate_limit_down_kbps = ?, rate_limit_up_kbps = ?, last_kernel_rx_bytes = 0, last_kernel_tx_bytes = 0, updated_at = ? WHERE id = ?",
         )
         .bind(&alias)
         .bind(&remark)
@@ -644,6 +787,11 @@ pub async fn update_peer(
         .bind(persistent_keepalive)
         .bind(enabled)
         .bind(&expires_at)
+        .bind(next_quota_bytes)
+        .bind(quota_base_bytes)
+        .bind(&quota_exceeded_at)
+        .bind(rate_limit_down_kbps)
+        .bind(rate_limit_up_kbps)
         .bind(&now)
         .bind(&id)
         .execute(&state.db)
@@ -678,9 +826,25 @@ pub async fn update_peer(
         }
         let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
         state.wg.sync_routes(&iface.name, &active_subnets).await?;
+        let active_limits = collect_active_rate_limits(&enabled_peers);
+        state.wg.sync_rate_limits(&iface.name, &active_limits).await?;
         let _ = peers_to_wg_specs(&enabled_peers);
     }
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
+
+    if reset_quota {
+        db::insert_audit_log(
+            &state.db,
+            &auth.username,
+            "peer.quota_reset",
+            &format!("{} ({})", updated.alias, updated.tunnel_ip),
+            serde_json::json!({
+                "quota_bytes": updated.quota_bytes,
+                "quota_base_bytes": updated.quota_base_bytes,
+            }),
+        )
+        .await?;
+    }
 
     db::insert_audit_log(
         &state.db,
@@ -693,6 +857,9 @@ pub async fn update_peer(
             "client_allowed_ips": updated.client_allowed_ips,
             "routed_subnets": ipam::parse_routed_subnets_csv(&updated.routed_subnets),
             "expires_at": updated.expires_at,
+            "quota_bytes": updated.quota_bytes,
+            "rate_limit_down_kbps": updated.rate_limit_down_kbps,
+            "rate_limit_up_kbps": updated.rate_limit_up_kbps,
         }),
     )
     .await?;
@@ -937,6 +1104,8 @@ pub async fn delete_peer(
             .await?;
         let active_subnets = db::collect_active_routed_subnets(&enabled_peers);
         state.wg.sync_routes(&iface.name, &active_subnets).await?;
+        let active_limits = collect_active_rate_limits(&enabled_peers);
+        state.wg.sync_rate_limits(&iface.name, &active_limits).await?;
     }
     firewall::sync_firewall_from_db(&state.db, state.firewall.as_ref()).await?;
 

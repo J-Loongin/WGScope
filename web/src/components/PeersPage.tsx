@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Edit3,
+  Gauge,
   KeyRound,
   Plus,
   RefreshCw,
@@ -111,6 +112,113 @@ function parseSubnetsInput(raw: string): string[] {
     .split(",")
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
+}
+
+function formatRateLimit(kbps: number): string {
+  if (kbps >= 1000) {
+    const mbps = kbps / 1000;
+    return `${Number.isInteger(mbps) ? mbps : mbps.toFixed(1)} Mbps`;
+  }
+  return `${kbps} Kbps`;
+}
+
+function bytesToGbInput(bytes: number | null): string {
+  if (!bytes || bytes <= 0) return "";
+  const gb = bytes / 1024 ** 3;
+  return Number.isInteger(gb) ? String(gb) : gb.toFixed(2);
+}
+
+function kbpsToMbpsInput(kbps: number | null): string {
+  if (!kbps || kbps <= 0) return "";
+  const mbps = kbps / 1000;
+  return Number.isInteger(mbps) ? String(mbps) : mbps.toFixed(2);
+}
+
+function parseQuotaGbToBytes(raw: string): { valid: boolean; value: number; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { valid: true, value: 0 };
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n <= 0) {
+    return { valid: false, value: 0, error: "Traffic quota (GB) must be a positive number." };
+  }
+  const bytes = Math.round(n * 1024 ** 3);
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) {
+    return { valid: false, value: 0, error: "Traffic quota value is too large." };
+  }
+  return { valid: true, value: bytes };
+}
+
+function parseMbpsToKbps(
+  raw: string,
+  label: string,
+): { valid: boolean; value: number; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { valid: true, value: 0 };
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n <= 0) {
+    return { valid: false, value: 0, error: `${label} must be positive or blank for unlimited.` };
+  }
+  const kbps = Math.round(n * 1000);
+  if (kbps < 64 || kbps > 10_000_000) {
+    return {
+      valid: false,
+      value: 0,
+      error: `${label} must be between 0.064 Mbps (64 Kbps) and 10000 Mbps.`,
+    };
+  }
+  return { valid: true, value: kbps };
+}
+
+function ConfigDriftBadge({
+  peer,
+  advertisedSubnets,
+}: {
+  peer: PeerWithRuntime;
+  advertisedSubnets: string[];
+}) {
+  if (advertisedSubnets.length === 0) return null;
+  const currentParts = peer.client_allowed_ips
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (currentParts.includes("0.0.0.0/0") || currentParts.includes("::/0")) {
+    return null;
+  }
+  const missing = advertisedSubnets.filter(
+    (s) => !peer.routed_subnets.includes(s) && !currentParts.includes(s),
+  );
+  if (missing.length === 0) return null;
+
+  return (
+    <span className="group/drift relative inline-flex items-center">
+      <span
+        tabIndex={0}
+        className="inline-flex cursor-help items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+      >
+        <AlertTriangle className="h-3 w-3" />
+        Missing {missing.length} {missing.length === 1 ? "subnet" : "subnets"}
+      </span>
+      <div
+        role="tooltip"
+        className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-64 rounded-lg border border-strong bg-surface px-3 py-2 text-left shadow-lg group-hover/drift:block group-focus-within/drift:block"
+      >
+        <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+          Client Config Drift
+        </div>
+        <p className="mt-1 text-[11px] text-secondary">
+          Client AllowedIPs is missing active advertised subnets:
+        </p>
+        <div className="mt-1 space-y-0.5 font-mono text-[11px] text-primary">
+          {missing.map((cidr) => (
+            <div key={cidr}>+ {cidr}</div>
+          ))}
+        </div>
+        <p className="mt-1.5 text-[10px] text-muted">
+          Use Edit or Rotate Keys to generate an updated config.
+        </p>
+      </div>
+    </span>
+  );
 }
 
 function AllowedIpsBadge({ value }: { value: string }) {
@@ -420,6 +528,12 @@ export function PeersPage({
                     </span>
                     <PeerStatusBadge peer={peer} />
                     <PeerExpiryBadge peer={peer} />
+                    {peer.quota_exceeded && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:text-rose-300">
+                        Quota Exceeded
+                      </span>
+                    )}
+                    <ConfigDriftBadge peer={peer} advertisedSubnets={allAdvertisedSubnets} />
                   </div>
 
                   {peer.remark && <p className="text-xs text-secondary">{peer.remark}</p>}
@@ -437,7 +551,10 @@ export function PeersPage({
                     </span>
                   </div>
 
-                  {(peer.groups.length > 0 || peer.routed_subnets.length > 0) && (
+                  {(peer.groups.length > 0 ||
+                    peer.routed_subnets.length > 0 ||
+                    peer.rate_limit_down_kbps !== null ||
+                    peer.rate_limit_up_kbps !== null) && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {peer.groups.map((grp) => (
                         <span
@@ -458,6 +575,20 @@ export function PeersPage({
                           {cidr}
                         </span>
                       ))}
+                      {(peer.rate_limit_down_kbps !== null || peer.rate_limit_up_kbps !== null) && (
+                        <span
+                          className="inline-flex items-center gap-1.5 rounded-md border border-subtle bg-surface-subtle px-2 py-0.5 font-mono text-[11px] text-secondary"
+                          title="Bandwidth rate limit applied on wg0"
+                        >
+                          <Gauge className="h-2.5 w-2.5 text-sky-500" />
+                          {peer.rate_limit_down_kbps !== null && (
+                            <span>↓ {formatRateLimit(peer.rate_limit_down_kbps)}</span>
+                          )}
+                          {peer.rate_limit_up_kbps !== null && (
+                            <span>↑ {formatRateLimit(peer.rate_limit_up_kbps)}</span>
+                          )}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
@@ -572,6 +703,35 @@ export function PeersPage({
                   </span>
                 </div>
               </div>
+
+              {peer.quota_bytes !== null && peer.quota_bytes > 0 && (
+                <div className="mt-2.5 rounded-lg border border-subtle/80 bg-surface-subtle/60 px-4 py-2.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium uppercase tracking-wider text-muted">
+                      Traffic Quota
+                    </span>
+                    <span className="font-mono text-primary">
+                      {formatBytes(peer.quota_used_bytes)} / {formatBytes(peer.quota_bytes)} (
+                      {Math.min(100, Math.round((peer.quota_used_bytes / peer.quota_bytes) * 100))}
+                      %)
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-hover">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        peer.quota_exceeded
+                          ? "bg-rose-500"
+                          : peer.quota_used_bytes / peer.quota_bytes >= 0.85
+                            ? "bg-amber-500"
+                            : "bg-emerald-500"
+                      }`}
+                      style={{
+                        width: `${Math.min(100, Math.max(2, (peer.quota_used_bytes / peer.quota_bytes) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -689,6 +849,9 @@ function CreatePeerModal({
   const [enablePsk, setEnablePsk] = useState(true);
   const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>("never");
   const [customExpiry, setCustomExpiry] = useState("");
+  const [quotaGb, setQuotaGb] = useState("");
+  const [downLimitMbps, setDownLimitMbps] = useState("");
+  const [upLimitMbps, setUpLimitMbps] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -718,6 +881,22 @@ function CreatePeerModal({
       return;
     }
 
+    const quotaParsed = parseQuotaGbToBytes(quotaGb);
+    if (!quotaParsed.valid) {
+      setError(quotaParsed.error ?? "Invalid quota value.");
+      return;
+    }
+    const downParsed = parseMbpsToKbps(downLimitMbps, "Download rate limit");
+    if (!downParsed.valid) {
+      setError(downParsed.error ?? "Invalid download limit.");
+      return;
+    }
+    const upParsed = parseMbpsToKbps(upLimitMbps, "Upload rate limit");
+    if (!upParsed.valid) {
+      setError(upParsed.error ?? "Invalid upload limit.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const payload = {
@@ -730,6 +909,9 @@ function CreatePeerModal({
         persistent_keepalive: parsedKeepalive,
         enable_preshared_key: enablePsk,
         expires_at: expiryResult.expiresAt,
+        quota_bytes: quotaParsed.value,
+        rate_limit_down_kbps: downParsed.value,
+        rate_limit_up_kbps: upParsed.value,
       };
       const res = await api.createPeer(payload);
       onCreated(res);
@@ -983,6 +1165,84 @@ function CreatePeerModal({
             )}
           </div>
 
+          <div className="space-y-3 rounded-lg border border-subtle bg-surface-subtle p-3.5">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="create-quota-gb"
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-secondary"
+                >
+                  Quota (GB)
+                </label>
+                <input
+                  id="create-quota-gb"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={quotaGb}
+                  onChange={(e) => setQuotaGb(e.target.value)}
+                  placeholder="Unlimited"
+                  className="w-full rounded-lg border border-subtle bg-input px-2.5 py-1.5 font-mono text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="create-down-mbps"
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-secondary"
+                >
+                  Down Limit (Mbps)
+                </label>
+                <input
+                  id="create-down-mbps"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={downLimitMbps}
+                  onChange={(e) => setDownLimitMbps(e.target.value)}
+                  placeholder="Unlimited"
+                  className="w-full rounded-lg border border-subtle bg-input px-2.5 py-1.5 font-mono text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="create-up-mbps"
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-secondary"
+                >
+                  Up Limit (Mbps)
+                </label>
+                <input
+                  id="create-up-mbps"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={upLimitMbps}
+                  onChange={(e) => setUpLimitMbps(e.target.value)}
+                  placeholder="Unlimited"
+                  className="w-full rounded-lg border border-subtle bg-input px-2.5 py-1.5 font-mono text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-muted">Quota presets:</span>
+              {[
+                { label: "Unlimited", val: "" },
+                { label: "10 GB", val: "10" },
+                { label: "50 GB", val: "50" },
+                { label: "100 GB", val: "100" },
+                { label: "500 GB", val: "500" },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => setQuotaGb(p.val)}
+                  className="rounded border border-subtle bg-surface px-2 py-0.5 text-[10px] text-secondary hover:border-strong hover:text-primary"
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="flex items-center justify-between rounded-lg border border-subtle bg-surface-subtle px-4 py-3">
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-primary">
@@ -1058,6 +1318,10 @@ function EditPeerModal({
     peer.expires_at ? "custom" : "never",
   );
   const [customExpiry, setCustomExpiry] = useState(initialCustomExpiry);
+  const [quotaGb, setQuotaGb] = useState(bytesToGbInput(peer.quota_bytes));
+  const [resetQuota, setResetQuota] = useState(false);
+  const [downLimitMbps, setDownLimitMbps] = useState(kbpsToMbpsInput(peer.rate_limit_down_kbps));
+  const [upLimitMbps, setUpLimitMbps] = useState(kbpsToMbpsInput(peer.rate_limit_up_kbps));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1084,6 +1348,22 @@ function EditPeerModal({
       return;
     }
 
+    const quotaParsed = parseQuotaGbToBytes(quotaGb);
+    if (!quotaParsed.valid) {
+      setError(quotaParsed.error ?? "Invalid quota value.");
+      return;
+    }
+    const downParsed = parseMbpsToKbps(downLimitMbps, "Download rate limit");
+    if (!downParsed.valid) {
+      setError(downParsed.error ?? "Invalid download limit.");
+      return;
+    }
+    const upParsed = parseMbpsToKbps(upLimitMbps, "Upload rate limit");
+    if (!upParsed.valid) {
+      setError(upParsed.error ?? "Invalid upload limit.");
+      return;
+    }
+
     const payload: UpdatePeerRequest = {
       alias: alias.trim(),
       remark: remark.trim(),
@@ -1091,6 +1371,11 @@ function EditPeerModal({
       routed_subnets: parseSubnetsInput(routedSubnetsInput),
       group_ids: selectedGroupIds,
       persistent_keepalive: parsedKeepalive,
+      quota_bytes: quotaParsed.value,
+      rate_limit_down_kbps: downParsed.value,
+      rate_limit_up_kbps: upParsed.value,
+      ...(resetQuota ? { reset_quota: true } : {}),
+      ...(resetQuota && peer.quota_exceeded ? { enabled: true } : {}),
     };
 
     const expiryUnchangedCustom =
@@ -1280,6 +1565,84 @@ function EditPeerModal({
               </div>
             </div>
           )}
+
+          <div className="space-y-3 rounded-lg border border-subtle bg-surface-subtle p-3.5">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="edit-quota-gb"
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-secondary"
+                >
+                  Quota (GB)
+                </label>
+                <input
+                  id="edit-quota-gb"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={quotaGb}
+                  onChange={(e) => setQuotaGb(e.target.value)}
+                  placeholder="Unlimited"
+                  className="w-full rounded-lg border border-subtle bg-input px-2.5 py-1.5 font-mono text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="edit-down-mbps"
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-secondary"
+                >
+                  Down Limit (Mbps)
+                </label>
+                <input
+                  id="edit-down-mbps"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={downLimitMbps}
+                  onChange={(e) => setDownLimitMbps(e.target.value)}
+                  placeholder="Unlimited"
+                  className="w-full rounded-lg border border-subtle bg-input px-2.5 py-1.5 font-mono text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="edit-up-mbps"
+                  className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-secondary"
+                >
+                  Up Limit (Mbps)
+                </label>
+                <input
+                  id="edit-up-mbps"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={upLimitMbps}
+                  onChange={(e) => setUpLimitMbps(e.target.value)}
+                  placeholder="Unlimited"
+                  className="w-full rounded-lg border border-subtle bg-input px-2.5 py-1.5 font-mono text-xs text-primary placeholder-muted focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+            </div>
+            {peer.quota_bytes !== null && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-subtle pt-2.5">
+                <span className="text-[11px] text-secondary">
+                  Current usage:{" "}
+                  <strong className="font-mono text-primary">
+                    {formatBytes(peer.quota_used_bytes)} / {formatBytes(peer.quota_bytes)}
+                  </strong>
+                </span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-primary">
+                  <input
+                    type="checkbox"
+                    checked={resetQuota}
+                    onChange={(e) => setResetQuota(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-strong accent-emerald-600"
+                  />
+                  Reset Quota Usage{peer.quota_exceeded ? " & Re-enable" : ""}
+                </label>
+              </div>
+            )}
+          </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>

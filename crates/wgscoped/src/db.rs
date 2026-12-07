@@ -76,6 +76,10 @@ pub struct AdminUserRow {
     pub id: i64,
     pub username: String,
     pub password_hash: String,
+    pub totp_secret: Option<String>,
+    pub totp_enabled: bool,
+    pub totp_recovery_hashes: String,
+    pub totp_pending_secret: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -123,6 +127,11 @@ pub struct PeerRow {
     pub total_tx_bytes: i64,
     pub last_kernel_rx_bytes: i64,
     pub last_kernel_tx_bytes: i64,
+    pub quota_bytes: Option<i64>,
+    pub quota_base_bytes: i64,
+    pub quota_exceeded_at: Option<String>,
+    pub rate_limit_down_kbps: Option<i64>,
+    pub rate_limit_up_kbps: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -247,7 +256,7 @@ pub struct FlowRecordRow {
 
 pub async fn get_admin_user(pool: &SqlitePool) -> Result<Option<AdminUserRow>, AppError> {
     let row = sqlx::query_as::<_, AdminUserRow>(
-        "SELECT id, username, password_hash, created_at, updated_at FROM admin_users WHERE id = 1",
+        "SELECT id, username, password_hash, totp_secret, totp_enabled, totp_recovery_hashes, totp_pending_secret, created_at, updated_at FROM admin_users WHERE id = 1",
     )
     .fetch_optional(pool)
     .await?;
@@ -331,7 +340,7 @@ pub async fn get_interface(pool: &SqlitePool) -> Result<WgInterfaceRow, AppError
     Ok(row)
 }
 
-const PEER_SELECT_COLS: &str = "id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, routed_subnets, persistent_keepalive, enabled, expires_at, total_rx_bytes, total_tx_bytes, last_kernel_rx_bytes, last_kernel_tx_bytes, created_at, updated_at";
+const PEER_SELECT_COLS: &str = "id, alias, remark, tunnel_ip, public_key, preshared_key, client_allowed_ips, routed_subnets, persistent_keepalive, enabled, expires_at, total_rx_bytes, total_tx_bytes, last_kernel_rx_bytes, last_kernel_tx_bytes, quota_bytes, quota_base_bytes, quota_exceeded_at, rate_limit_down_kbps, rate_limit_up_kbps, created_at, updated_at";
 
 pub async fn list_peers(pool: &SqlitePool) -> Result<Vec<PeerRow>, AppError> {
     let sql = format!("SELECT {PEER_SELECT_COLS} FROM peers ORDER BY created_at ASC, id ASC");
@@ -354,6 +363,16 @@ pub async fn list_enabled_peers(pool: &SqlitePool) -> Result<Vec<PeerRow>, AppEr
 pub async fn list_enabled_peers_with_expiry(pool: &SqlitePool) -> Result<Vec<PeerRow>, AppError> {
     let sql = format!(
         "SELECT {PEER_SELECT_COLS} FROM peers WHERE enabled = 1 AND expires_at IS NOT NULL ORDER BY created_at ASC, id ASC"
+    );
+    let rows = sqlx::query_as::<_, PeerRow>(&sql)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows)
+}
+
+pub async fn list_enabled_peers_with_quota(pool: &SqlitePool) -> Result<Vec<PeerRow>, AppError> {
+    let sql = format!(
+        "SELECT {PEER_SELECT_COLS} FROM peers WHERE enabled = 1 AND quota_bytes IS NOT NULL AND quota_bytes > 0 ORDER BY created_at ASC, id ASC"
     );
     let rows = sqlx::query_as::<_, PeerRow>(&sql)
         .fetch_all(pool)

@@ -15,7 +15,10 @@ use wgscoped::{
     firewall::{FirewallDriver, RawFirewallDropEvent, mock::MockFirewall},
     firewall_drops,
     flow::{FlowCollector, RawFlowDelta, aggregator::flush_deltas_to_db, mock::MockFlowCollector},
+    peer_expiry,
+    share_links::ShareLinkStore,
     state::AppState,
+    totp,
     wg::{PeerRuntimeStats, mock::MockWireGuardDriver},
 };
 
@@ -38,6 +41,7 @@ async fn setup_test_app() -> TestHarness {
         wg: wg.clone(),
         firewall: fw.clone(),
         flows: flows.clone(),
+        share_links: Arc::new(ShareLinkStore::new()),
         driver_mode: "mock",
         secure_cookie: false,
         wg_conf_path: PathBuf::from("/tmp/wgscope-test-wg0.conf"),
@@ -1529,6 +1533,7 @@ async fn phase3_peer_expiry_and_persistent_lifetime_traffic() {
         wg: t.wg.clone(),
         firewall: t.fw.clone(),
         flows: t.flows.clone(),
+        share_links: Arc::new(ShareLinkStore::new()),
         driver_mode: "mock",
         secure_cookie: false,
         wg_conf_path: PathBuf::from("/tmp/wgscope-test-wg0.conf"),
@@ -2313,4 +2318,377 @@ async fn phase4_firewall_drop_collector_and_api() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(empty_res["total"], 0);
+}
+
+#[tokio::test]
+async fn phase5_totp_2fa_setup_login_recovery_and_disable() {
+    let t = setup_test_app().await;
+    let (_, headers, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    let cookie = extract_cookie(&headers);
+
+    let (st, _, status_before) =
+        send(&t.app, Method::GET, "/api/v1/auth/status", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(status_before["totp_enabled"], false);
+
+    // Setup TOTP
+    let (st, _, setup_res) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/totp/setup",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let secret = setup_res["secret"].as_str().unwrap().to_string();
+    assert!(
+        setup_res["otpauth_uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("otpauth://totp/WGScope:admin")
+    );
+
+    // Compute valid TOTP for current time step
+    let raw_secret = totp::base32_decode(&secret).unwrap();
+    let now_step = (db::now_utc().timestamp().max(0) as u64) / 30;
+    let valid_code = totp::hotp_code(&raw_secret, now_step);
+
+    // Wrong code fails enable
+    let (st, _, bad_enable) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/totp/enable",
+        Some(&cookie),
+        Some(json!({ "code": "000000" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    assert_eq!(bad_enable["error"]["code"], "INVALID_TOTP_CODE");
+
+    // Valid code enables 2FA and returns 8 recovery codes
+    let (st, _, enable_res) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/totp/enable",
+        Some(&cookie),
+        Some(json!({ "code": &valid_code })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let recovery_codes: Vec<String> = enable_res["recovery_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(recovery_codes.len(), 8);
+
+    // Unauthenticated status must NOT leak totp_enabled
+    let (st, _, anon_status) = send(&t.app, Method::GET, "/api/v1/auth/status", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(anon_status["totp_enabled"], false);
+
+    // Login without TOTP code gets 401 TOTP_REQUIRED
+    let (st, _, no_totp) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    assert_eq!(no_totp["error"]["code"], "TOTP_REQUIRED");
+
+    // Login with TOTP succeeds
+    let (st, headers2, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({
+            "username": "admin",
+            "password": "strongpassword123",
+            "totp_code": &valid_code
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie2 = extract_cookie(&headers2);
+
+    // Login with one-time recovery code succeeds once and fails the second time
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({
+            "username": "admin",
+            "password": "strongpassword123",
+            "totp_code": &recovery_codes[0]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, replay) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({
+            "username": "admin",
+            "password": "strongpassword123",
+            "totp_code": &recovery_codes[0]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    assert_eq!(replay["error"]["code"], "INVALID_TOTP_CODE");
+
+    // Disable 2FA
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/totp/disable",
+        Some(&cookie2),
+        Some(json!({
+            "password": "strongpassword123",
+            "code": &valid_code
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+
+    // Login without TOTP succeeds again
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn phase5_one_time_share_link_preview_passcode_and_burn() {
+    let t = setup_test_app().await;
+    let (_, headers, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    let cookie = extract_cookie(&headers);
+
+    let (_, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/interface/rebuild",
+        Some(&cookie),
+        Some(json!({
+            "address_cidr": "10.88.0.1/24",
+            "listen_port": 51820,
+            "endpoint": "198.51.100.10"
+        })),
+    )
+    .await;
+
+    let (st, _, peer_res) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({ "alias": "alice-phone" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let peer_id = peer_res["peer"]["id"].as_str().unwrap();
+    let client_config = peer_res["provisioning"]["client_config"].as_str().unwrap();
+
+    // Create passcode-protected one-time share link
+    let (st, _, share_res) = send(
+        &t.app,
+        Method::POST,
+        &format!("/api/v1/peers/{peer_id}/share-link"),
+        Some(&cookie),
+        Some(json!({
+            "client_config": client_config,
+            "ttl_secs": 600,
+            "passcode": "9527"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(share_res["requires_passcode"], true);
+    let token = share_res["token"].as_str().unwrap().to_string();
+
+    // Public GET inspects metadata without burning
+    let (st, _, meta) = send(
+        &t.app,
+        Method::GET,
+        &format!("/api/v1/share/{token}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(meta["peer_alias"], "alice-phone");
+    assert_eq!(meta["requires_passcode"], true);
+
+    // Wrong passcode returns 401 and keeps link alive (for up to 4 failures)
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        &format!("/api/v1/share/{token}/claim"),
+        None,
+        Some(json!({ "passcode": "0000" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // Valid passcode claims config and burns link
+    let (st, _, claimed) = send(
+        &t.app,
+        Method::POST,
+        &format!("/api/v1/share/{token}/claim"),
+        None,
+        Some(json!({ "passcode": "9527" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(claimed["client_config"], client_config);
+
+    // Subsequent inspect or claim returns 404
+    let (st, _, _) = send(
+        &t.app,
+        Method::GET,
+        &format!("/api/v1/share/{token}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _, _) = send(
+        &t.app,
+        Method::POST,
+        &format!("/api/v1/share/{token}/claim"),
+        None,
+        Some(json!({ "passcode": "9527" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn phase5_peer_quota_auto_revoke_reset_and_rate_limits() {
+    let t = setup_test_app().await;
+    let (_, headers, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        Some(json!({ "username": "admin", "password": "strongpassword123" })),
+    )
+    .await;
+    let cookie = extract_cookie(&headers);
+
+    let (_, _, _) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/interface/rebuild",
+        Some(&cookie),
+        Some(json!({
+            "address_cidr": "10.88.0.1/24",
+            "listen_port": 51820,
+            "endpoint": "198.51.100.10"
+        })),
+    )
+    .await;
+
+    // Create peer with 1000-byte quota and rate limits (20 Mbps down, 10 Mbps up)
+    let (st, _, create_res) = send(
+        &t.app,
+        Method::POST,
+        "/api/v1/peers",
+        Some(&cookie),
+        Some(json!({
+            "alias": "metered-laptop",
+            "quota_bytes": 1000,
+            "rate_limit_down_kbps": 20000,
+            "rate_limit_up_kbps": 10000
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let peer_id = create_res["peer"]["id"].as_str().unwrap().to_string();
+    let pub_key = create_res["peer"]["public_key"].as_str().unwrap().to_string();
+    assert_eq!(create_res["peer"]["quota_bytes"], 1000);
+    assert_eq!(create_res["peer"]["quota_used_bytes"], 0);
+    assert_eq!(create_res["peer"]["quota_exceeded"], false);
+    assert_eq!(create_res["peer"]["rate_limit_down_kbps"], 20000);
+    assert_eq!(create_res["peer"]["rate_limit_up_kbps"], 10000);
+
+    let limits = t.wg.active_rate_limits();
+    assert_eq!(limits.len(), 1);
+    assert_eq!(limits[0].down_kbps, Some(20000));
+    assert_eq!(limits[0].up_kbps, Some(10000));
+
+    // Inject runtime bytes exceeding 1000-byte quota
+    t.wg.set_mock_peer_stats(
+        &pub_key,
+        PeerRuntimeStats {
+            rx_bytes: 700,
+            tx_bytes: 500,
+            ..Default::default()
+        },
+    );
+
+    let revoked = peer_expiry::sweep_quota_exceeded_peers(&t.state).await.unwrap();
+    assert_eq!(revoked, 1);
+    assert!(t.wg.active_rate_limits().is_empty());
+    assert!(!t.wg.active_peer_keys().contains(&pub_key));
+
+    // Re-enabling without resetting/raising quota fails 400
+    let (st, _, _) = send(
+        &t.app,
+        Method::PATCH,
+        &format!("/api/v1/peers/{peer_id}"),
+        Some(&cookie),
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Reset quota & re-enable: lifetime bytes stay 700/500 while quota_used_bytes resets to 0
+    let (st, _, reset_res) = send(
+        &t.app,
+        Method::PATCH,
+        &format!("/api/v1/peers/{peer_id}"),
+        Some(&cookie),
+        Some(json!({
+            "reset_quota": true,
+            "enabled": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(reset_res["enabled"], true);
+    assert_eq!(reset_res["quota_exceeded"], false);
+    assert_eq!(reset_res["quota_used_bytes"], 0);
+    assert_eq!(reset_res["lifetime_rx_bytes"], 700);
+    assert_eq!(reset_res["lifetime_tx_bytes"], 500);
+    assert_eq!(t.wg.active_rate_limits().len(), 1);
 }

@@ -24,6 +24,7 @@ import { FlowsPage, type FlowEdgeFilter, type FlowNodeFilter } from "./component
 import { InterfaceSettingsPage } from "./components/InterfaceSettingsPage.tsx";
 import { OverviewPage } from "./components/OverviewPage.tsx";
 import { PeersPage } from "./components/PeersPage.tsx";
+import { ShareClaimPage } from "./components/ShareClaimPage.tsx";
 import { DriverModeBadge, InterfaceStateBadge } from "./components/StatusBadges.tsx";
 import { ThemeToggle } from "./components/ThemeToggle.tsx";
 import { TopologyPage } from "./components/TopologyPage.tsx";
@@ -31,6 +32,16 @@ import { TopologyPage } from "./components/TopologyPage.tsx";
 type NavTab = "overview" | "topology" | "peers" | "flows" | "acls" | "interface" | "audit";
 
 export function App() {
+  const shareMatch =
+    typeof window !== "undefined" ? window.location.pathname.match(/^\/share\/([^/]+)$/) : null;
+  if (shareMatch) {
+    return <ShareClaimPage token={decodeURIComponent(shareMatch[1])} />;
+  }
+
+  return <MainApp />;
+}
+
+function MainApp() {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [driverMode, setDriverMode] = useState<DriverMode | null>(null);
   const [version, setVersion] = useState<string | null>(null);
