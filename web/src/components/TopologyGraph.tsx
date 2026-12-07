@@ -31,6 +31,27 @@ interface PositionedEdge {
   hasReverse: boolean;
 }
 
+interface PositionedSubnet {
+  key: string;
+  cidr: string;
+  peerIp: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  width: number;
+}
+
+interface RoutedGuideLink {
+  key: string;
+  peerIp: string;
+  hostIp: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
 interface GraphPalette {
   dotGrid: string;
   glowInner: string;
@@ -62,6 +83,13 @@ interface GraphPalette {
   extFill: string;
   extStroke: string;
   extDot: string;
+  routedHostFill: string;
+  routedHostStroke: string;
+  routedHostDot: string;
+  subnetLine: string;
+  subnetFill: string;
+  subnetStroke: string;
+  subnetText: string;
   labelFill: string;
   labelStroke: string;
   labelSelectedStroke: string;
@@ -102,6 +130,13 @@ const DARK_PALETTE: GraphPalette = {
   extFill: "#1e1b4b",
   extStroke: "#818cf8",
   extDot: "#a5b4fc",
+  routedHostFill: "#042f2e",
+  routedHostStroke: "#14b8a6",
+  routedHostDot: "#2dd4bf",
+  subnetLine: "#14b8a6",
+  subnetFill: "rgba(4, 47, 46, 0.92)",
+  subnetStroke: "#0d9488",
+  subnetText: "#5eead4",
   labelFill: "rgba(19, 19, 22, 0.9)",
   labelStroke: "#27272a",
   labelSelectedStroke: "rgba(52, 211, 153, 0.55)",
@@ -142,6 +177,13 @@ const LIGHT_PALETTE: GraphPalette = {
   extFill: "#eef2ff",
   extStroke: "#6366f1",
   extDot: "#6366f1",
+  routedHostFill: "#f0fdfa",
+  routedHostStroke: "#0d9488",
+  routedHostDot: "#0d9488",
+  subnetLine: "#0d9488",
+  subnetFill: "rgba(240, 253, 250, 0.96)",
+  subnetStroke: "#14b8a6",
+  subnetText: "#0f766e",
   labelFill: "rgba(255, 255, 255, 0.95)",
   labelStroke: "#cbd5e1",
   labelSelectedStroke: "rgba(5, 150, 105, 0.65)",
@@ -226,6 +268,20 @@ function getPeerColors(
       };
 }
 
+function clampCoord(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function outwardUnitVector(px: number, py: number): { ux: number; uy: number } {
+  const dx = px - CENTER_X;
+  const dy = py - CENTER_Y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1) {
+    return { ux: 1, uy: 0 };
+  }
+  return { ux: dx / dist, uy: dy / dist };
+}
+
 function layoutNodes(nodes: TopologyNode[]): {
   map: Map<string, PositionedNode>;
   showPeerRing: boolean;
@@ -234,10 +290,19 @@ function layoutNodes(nodes: TopologyNode[]): {
   const map = new Map<string, PositionedNode>();
   const hubs = nodes.filter((n) => n.role === "hub");
   const peers = nodes.filter((n) => n.role === "peer");
+  const peerIpSet = new Set(peers.map((p) => p.ip));
   const externals = nodes.filter((n) => n.role === "external");
+  const routedExternals = externals.filter(
+    (n) => n.routed_via_ip && peerIpSet.has(n.routed_via_ip),
+  );
+  const otherExternals = externals.filter(
+    (n) => !n.routed_via_ip || !peerIpSet.has(n.routed_via_ip),
+  );
 
-  // Clean horizontal two-node layout: 1 hub + 1 peer + no externals
-  if (hubs.length === 1 && peers.length === 1 && externals.length === 0) {
+  let usedSymmetricPeers = false;
+
+  // Clean horizontal two-node layout: 1 hub + 1 peer + no unattributed externals
+  if (hubs.length === 1 && peers.length === 1 && otherExternals.length === 0) {
     const hub = hubs[0];
     const peer = peers[0];
     if (hub && peer) {
@@ -253,12 +318,10 @@ function layoutNodes(nodes: TopologyNode[]): {
         y: CENTER_Y,
         radius: getNodeRadius("peer"),
       });
-      return { map, showPeerRing: false, showExternalRing: false };
+      usedSymmetricPeers = true;
     }
-  }
-
-  // Symmetric left/right spoke layout: 1 hub + 2 peers + no externals
-  if (hubs.length === 1 && peers.length === 2 && externals.length === 0) {
+  } else if (hubs.length === 1 && peers.length === 2 && otherExternals.length === 0) {
+    // Symmetric left/right spoke layout: 1 hub + 2 peers + no unattributed externals
     const hub = hubs[0];
     const leftPeer = peers[0];
     const rightPeer = peers[1];
@@ -271,51 +334,79 @@ function layoutNodes(nodes: TopologyNode[]): {
       });
       map.set(leftPeer.ip, {
         node: leftPeer,
-        x: CENTER_X - 220,
+        x: CENTER_X - 200,
         y: CENTER_Y,
         radius: getNodeRadius("peer"),
       });
       map.set(rightPeer.ip, {
         node: rightPeer,
-        x: CENTER_X + 220,
+        x: CENTER_X + 200,
         y: CENTER_Y,
         radius: getNodeRadius("peer"),
       });
-      return { map, showPeerRing: false, showExternalRing: false };
+      usedSymmetricPeers = true;
     }
   }
 
-  hubs.forEach((node, idx) => {
-    const offsetX = hubs.length === 1 ? 0 : (idx - (hubs.length - 1) / 2) * 76;
-    map.set(node.ip, {
-      node,
-      x: CENTER_X + offsetX,
-      y: CENTER_Y,
-      radius: getNodeRadius("hub"),
+  if (!usedSymmetricPeers) {
+    hubs.forEach((node, idx) => {
+      const offsetX = hubs.length === 1 ? 0 : (idx - (hubs.length - 1) / 2) * 76;
+      map.set(node.ip, {
+        node,
+        x: CENTER_X + offsetX,
+        y: CENTER_Y,
+        radius: getNodeRadius("hub"),
+      });
     });
-  });
 
-  const peerStep = peers.length > 0 ? (Math.PI * 2) / peers.length : 0;
-  // Offset even spoke counts so no node sits directly below the hub at 6 o'clock
-  const peerPhase =
-    peers.length > 0 && peers.length % 2 === 0
-      ? -Math.PI / 2 + Math.PI / peers.length
-      : -Math.PI / 2;
+    const peerStep = peers.length > 0 ? (Math.PI * 2) / peers.length : 0;
+    // Offset even spoke counts so no node sits directly below the hub at 6 o'clock
+    const peerPhase =
+      peers.length > 0 && peers.length % 2 === 0
+        ? -Math.PI / 2 + Math.PI / peers.length
+        : -Math.PI / 2;
 
-  peers.forEach((node, idx) => {
-    const angle = peerPhase + idx * peerStep;
-    const ringFactor = peers.length > 10 && idx % 2 === 1 ? 1.16 : 1;
-    map.set(node.ip, {
-      node,
-      x: CENTER_X + Math.cos(angle) * PEER_RADIUS * ringFactor,
-      y: CENTER_Y + Math.sin(angle) * PEER_RADIUS * ringFactor,
-      radius: getNodeRadius("peer"),
+    peers.forEach((node, idx) => {
+      const angle = peerPhase + idx * peerStep;
+      const ringFactor = peers.length > 10 && idx % 2 === 1 ? 1.16 : 1;
+      map.set(node.ip, {
+        node,
+        x: CENTER_X + Math.cos(angle) * PEER_RADIUS * ringFactor,
+        y: CENTER_Y + Math.sin(angle) * PEER_RADIUS * ringFactor,
+        radius: getNodeRadius("peer"),
+      });
     });
-  });
+  }
 
-  const extStep = externals.length > 0 ? (Math.PI * 2) / externals.length : 0;
+  // Group routed LAN hosts outward from their Subnet Router peer
+  const routedByGw = new Map<string, TopologyNode[]>();
+  for (const host of routedExternals) {
+    const gwIp = host.routed_via_ip!;
+    const list = routedByGw.get(gwIp) ?? [];
+    list.push(host);
+    routedByGw.set(gwIp, list);
+  }
+  for (const [gwIp, hosts] of routedByGw.entries()) {
+    const gw = map.get(gwIp);
+    if (!gw) continue;
+    const { ux, uy } = outwardUnitVector(gw.x, gw.y);
+    const nx = -uy;
+    const ny = ux;
+    hosts.forEach((host, idx) => {
+      const spread = (idx - (hosts.length - 1) / 2) * 72;
+      const outDist = 148 + (hosts.length > 2 && idx % 2 === 1 ? 26 : 0);
+      map.set(host.ip, {
+        node: host,
+        x: clampCoord(gw.x + ux * outDist + nx * spread, 84, SVG_WIDTH - 84),
+        y: clampCoord(gw.y + uy * outDist + ny * spread, 54, SVG_HEIGHT - 54),
+        radius: getNodeRadius("external"),
+      });
+    });
+  }
+
+  const extStep = otherExternals.length > 0 ? (Math.PI * 2) / otherExternals.length : 0;
   const extPhase = -Math.PI / 4;
-  externals.forEach((node, idx) => {
+  otherExternals.forEach((node, idx) => {
     const angle = extPhase + idx * extStep;
     map.set(node.ip, {
       node,
@@ -327,8 +418,8 @@ function layoutNodes(nodes: TopologyNode[]): {
 
   return {
     map,
-    showPeerRing: peers.length > 0,
-    showExternalRing: externals.length > 0,
+    showPeerRing: !usedSymmetricPeers && peers.length > 0,
+    showExternalRing: otherExternals.length > 0,
   };
 }
 
@@ -404,6 +495,64 @@ export function TopologyGraph({
     showExternalRing,
   } = useMemo(() => layoutNodes(nodes), [nodes]);
   const positionedList = useMemo(() => Array.from(positionedMap.values()), [positionedMap]);
+
+  const positionedSubnets = useMemo<PositionedSubnet[]>(() => {
+    const results: PositionedSubnet[] = [];
+    for (const item of positionedList) {
+      if (
+        item.node.role !== "peer" ||
+        !item.node.enabled ||
+        item.node.routed_subnets.length === 0
+      ) {
+        continue;
+      }
+      const { ux, uy } = outwardUnitVector(item.x, item.y);
+      const nx = -uy;
+      const ny = ux;
+      const count = item.node.routed_subnets.length;
+      item.node.routed_subnets.forEach((cidr, idx) => {
+        const spread = (idx - (count - 1) / 2) * 34;
+        const dist = 112;
+        const width = Math.max(88, cidr.length * 6.4 + 24);
+        const cx = clampCoord(
+          item.x + ux * dist + nx * spread,
+          width / 2 + 16,
+          SVG_WIDTH - width / 2 - 16,
+        );
+        const cy = clampCoord(item.y + uy * dist + ny * spread, 28, SVG_HEIGHT - 28);
+        results.push({
+          key: `${item.node.ip}::${cidr}`,
+          cidr,
+          peerIp: item.node.ip,
+          x1: item.x + ux * (item.radius + 4),
+          y1: item.y + uy * (item.radius + 4),
+          x2: cx,
+          y2: cy,
+          width,
+        });
+      });
+    }
+    return results;
+  }, [positionedList]);
+
+  const routedGuideLinks = useMemo<RoutedGuideLink[]>(() => {
+    const results: RoutedGuideLink[] = [];
+    for (const item of positionedList) {
+      if (item.node.role !== "external" || !item.node.routed_via_ip) continue;
+      const gw = positionedMap.get(item.node.routed_via_ip);
+      if (!gw) continue;
+      results.push({
+        key: `${gw.node.ip}~>${item.node.ip}`,
+        peerIp: gw.node.ip,
+        hostIp: item.node.ip,
+        x1: gw.x,
+        y1: gw.y,
+        x2: item.x,
+        y2: item.y,
+      });
+    }
+    return results;
+  }, [positionedList, positionedMap]);
 
   const positionedEdges = useMemo<PositionedEdge[]>(() => {
     if (edges.length === 0) return [];
@@ -524,6 +673,10 @@ export function TopologyGraph({
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm border border-indigo-500 bg-indigo-500/20" />
             External / LAN
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full border border-teal-500 bg-teal-500/20" />
+            Subnet Route
           </span>
         </div>
       </div>
@@ -710,6 +863,87 @@ export function TopologyGraph({
                   pointerEvents="none"
                 />
               )}
+
+              {/* Routed LAN Gateway Guides */}
+              {routedGuideLinks.map((guide) => {
+                const highlighted =
+                  activeFocusIp === guide.peerIp || activeFocusIp === guide.hostIp;
+                const dimmed = activeFocusIp !== null && !highlighted;
+                return (
+                  <line
+                    key={guide.key}
+                    x1={guide.x1}
+                    y1={guide.y1}
+                    x2={guide.x2}
+                    y2={guide.y2}
+                    stroke={palette.subnetLine}
+                    strokeWidth={highlighted ? 1.8 : 1.2}
+                    strokeDasharray="3 5"
+                    opacity={dimmed ? 0.2 : highlighted ? 0.9 : 0.45}
+                    pointerEvents="none"
+                  />
+                );
+              })}
+
+              {/* Advertised Subnet Capsules (Subnet Router) */}
+              {positionedSubnets.map((sub) => {
+                const highlighted = activeFocusIp === sub.peerIp;
+                const dimmed =
+                  activeFocusIp !== null && !highlighted && !connectedIps.has(sub.peerIp);
+                return (
+                  <g
+                    key={sub.key}
+                    className="cursor-pointer"
+                    opacity={dimmed ? 0.28 : 1}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onMouseEnter={() => setHoveredNodeIp(sub.peerIp)}
+                    onMouseLeave={() => setHoveredNodeIp(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectEdge(null);
+                      onSelectIp(selectedIp === sub.peerIp ? null : sub.peerIp);
+                    }}
+                  >
+                    <line
+                      x1={sub.x1}
+                      y1={sub.y1}
+                      x2={sub.x2}
+                      y2={sub.y2}
+                      stroke={palette.subnetLine}
+                      strokeWidth={highlighted ? 1.8 : 1.2}
+                      strokeDasharray="4 4"
+                      opacity={highlighted ? 0.95 : 0.65}
+                    />
+                    <g transform={`translate(${sub.x2.toFixed(1)}, ${sub.y2.toFixed(1)})`}>
+                      <rect
+                        x={-sub.width / 2}
+                        y={-11}
+                        width={sub.width}
+                        height={22}
+                        rx={11}
+                        fill={palette.subnetFill}
+                        stroke={highlighted ? palette.selectionRing : palette.subnetStroke}
+                        strokeWidth={highlighted ? 1.6 : 1.1}
+                      />
+                      <circle
+                        cx={-sub.width / 2 + 11}
+                        cy={0}
+                        r={2.8}
+                        fill={palette.routedHostDot}
+                      />
+                      <text
+                        x={5}
+                        y={3.5}
+                        textAnchor="middle"
+                        fill={palette.subnetText}
+                        className="font-mono text-[9.5px] font-semibold"
+                      >
+                        {sub.cidr}
+                      </text>
+                    </g>
+                  </g>
+                );
+              })}
 
               {/* Edges */}
               {positionedEdges.map((item) => {
@@ -940,11 +1174,14 @@ export function TopologyGraph({
                           width={radius * 2}
                           height={radius * 2}
                           rx={5}
-                          fill={palette.extFill}
-                          stroke={palette.extStroke}
+                          fill={node.routed_via_ip ? palette.routedHostFill : palette.extFill}
+                          stroke={node.routed_via_ip ? palette.routedHostStroke : palette.extStroke}
                           strokeWidth={1.8}
                         />
-                        <circle r={3.5} fill={palette.extDot} />
+                        <circle
+                          r={3.5}
+                          fill={node.routed_via_ip ? palette.routedHostDot : palette.extDot}
+                        />
                       </>
                     )}
 

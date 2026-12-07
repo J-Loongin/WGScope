@@ -12,6 +12,7 @@ use crate::{
     auth::AuthUser,
     db,
     error::AppError,
+    ipam,
     routes::peers::build_peer_with_runtime,
     state::AppState,
     wg::InterfaceLinkState,
@@ -507,6 +508,10 @@ pub struct TopologyNode {
     pub peer_id: Option<String>,
     pub online: bool,
     pub enabled: bool,
+    pub routed_subnets: Vec<String>,
+    pub routed_via_ip: Option<String>,
+    pub routed_via_alias: Option<String>,
+    pub routed_via_subnet: Option<String>,
     pub bytes_sent: i64,
     pub bytes_recv: i64,
     pub total_bytes: i64,
@@ -597,6 +602,10 @@ pub async fn get_flow_topology(
                     peer_id: None,
                     online: hub_online,
                     enabled: true,
+                    routed_subnets: Vec::new(),
+                    routed_via_ip: None,
+                    routed_via_alias: None,
+                    routed_via_subnet: None,
                     bytes_sent: 0,
                     bytes_recv: 0,
                     total_bytes: 0,
@@ -607,6 +616,8 @@ pub async fn get_flow_topology(
     }
 
     let now_epoch = db::now_utc().timestamp();
+    let mut subnet_routes: Vec<(ipnet::Ipv4Net, String, String, String)> = Vec::new();
+
     for peer in &peers {
         let peer_ip = db::strip_cidr_prefix(&peer.tunnel_ip).to_string();
         if peer_ip.is_empty() {
@@ -614,6 +625,14 @@ pub async fn get_flow_topology(
         }
         alias_map.insert(peer_ip.clone(), peer.alias.clone());
         let dto = build_peer_with_runtime(peer, runtime_map.get(&peer.public_key), now_epoch);
+        let peer_subnets = ipam::parse_routed_subnets_csv(&peer.routed_subnets);
+        if peer.enabled {
+            for cidr in &peer_subnets {
+                if let Ok(net) = cidr.parse::<ipnet::Ipv4Net>() {
+                    subnet_routes.push((net, peer_ip.clone(), peer.alias.clone(), cidr.clone()));
+                }
+            }
+        }
         nodes_map.insert(
             peer_ip.clone(),
             TopologyNode {
@@ -623,6 +642,10 @@ pub async fn get_flow_topology(
                 peer_id: Some(peer.id.clone()),
                 online: dto.runtime.online,
                 enabled: peer.enabled,
+                routed_subnets: peer_subnets,
+                routed_via_ip: None,
+                routed_via_alias: None,
+                routed_via_subnet: None,
                 bytes_sent: 0,
                 bytes_recv: 0,
                 total_bytes: 0,
@@ -630,6 +653,23 @@ pub async fn get_flow_topology(
             },
         );
     }
+
+    subnet_routes.sort_by(|a, b| b.0.prefix_len().cmp(&a.0.prefix_len()));
+    let match_routed_via = |ip_str: &str| -> (Option<String>, Option<String>, Option<String>) {
+        let Ok(addr) = ip_str.parse::<Ipv4Addr>() else {
+            return (None, None, None);
+        };
+        for (net, gw_ip, gw_alias, cidr) in &subnet_routes {
+            if net.contains(&addr) {
+                return (
+                    Some(gw_ip.clone()),
+                    Some(gw_alias.clone()),
+                    Some(cidr.clone()),
+                );
+            }
+        }
+        (None, None, None)
+    };
 
     let mut qb = QueryBuilder::<Sqlite>::new(
         "SELECT src_ip,
@@ -657,6 +697,8 @@ pub async fn get_flow_topology(
                 .get(&row.src_ip)
                 .cloned()
                 .unwrap_or_else(|| row.src_alias_snapshot.clone());
+            let (routed_via_ip, routed_via_alias, routed_via_subnet) =
+                match_routed_via(&row.src_ip);
             TopologyNode {
                 ip: row.src_ip.clone(),
                 alias,
@@ -664,6 +706,10 @@ pub async fn get_flow_topology(
                 peer_id: None,
                 online: false,
                 enabled: false,
+                routed_subnets: Vec::new(),
+                routed_via_ip,
+                routed_via_alias,
+                routed_via_subnet,
                 bytes_sent: 0,
                 bytes_recv: 0,
                 total_bytes: 0,
@@ -684,6 +730,8 @@ pub async fn get_flow_topology(
                     .get(&row.dst_ip)
                     .cloned()
                     .unwrap_or_else(|| row.dst_alias_snapshot.clone());
+                let (routed_via_ip, routed_via_alias, routed_via_subnet) =
+                    match_routed_via(&row.dst_ip);
                 TopologyNode {
                     ip: row.dst_ip.clone(),
                     alias,
@@ -691,6 +739,10 @@ pub async fn get_flow_topology(
                     peer_id: None,
                     online: false,
                     enabled: false,
+                    routed_subnets: Vec::new(),
+                    routed_via_ip,
+                    routed_via_alias,
+                    routed_via_subnet,
                     bytes_sent: 0,
                     bytes_recv: 0,
                     total_bytes: 0,

@@ -10,6 +10,7 @@ import {
   Network,
   Radio,
   RefreshCw,
+  Route,
   Server,
   Share2,
   Users,
@@ -77,6 +78,12 @@ function nodeStatusBadge(node: TopologyNode): {
       label: "Hub",
     };
   }
+  if (node.role === "external" && node.routed_via_ip) {
+    return {
+      classes: "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
+      label: "Routed LAN",
+    };
+  }
   if (node.role === "external") {
     return {
       classes: "border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300",
@@ -117,6 +124,9 @@ function NodeRoleIcon({ node }: { node: TopologyNode }) {
         }`}
       />
     );
+  }
+  if (node.role === "external" && node.routed_via_ip) {
+    return <Route className="h-4 w-4 text-teal-600 dark:text-teal-400" />;
   }
   return <Globe className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />;
 }
@@ -573,6 +583,47 @@ function NodeInspector({
         </div>
       </div>
 
+      {node.routed_subnets.length > 0 && (
+        <div className="rounded-lg border border-subtle bg-surface-subtle/60 p-3">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+            Advertised Subnets
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {node.routed_subnets.map((cidr) => (
+              <span
+                key={cidr}
+                className="inline-flex items-center gap-1 rounded border border-teal-500/30 bg-teal-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-teal-700 dark:text-teal-300"
+              >
+                <Route className="h-3 w-3" />
+                {cidr}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {node.routed_via_ip && (
+        <button
+          type="button"
+          onClick={() => onSelectNode(node.routed_via_ip!)}
+          className="rounded-lg border border-teal-500/30 bg-teal-500/10 p-3 text-left transition hover:border-teal-500/50"
+        >
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+            Routed Via Subnet Router
+          </div>
+          <div className="mt-1 flex items-center justify-between gap-2 text-xs font-medium text-primary">
+            <span>
+              {node.routed_via_alias || node.routed_via_ip} ({node.routed_via_ip})
+            </span>
+            {node.routed_via_subnet && (
+              <span className="font-mono text-[11px] text-teal-700 dark:text-teal-300">
+                {node.routed_via_subnet}
+              </span>
+            )}
+          </div>
+        </button>
+      )}
+
       {/* Connected Links */}
       <div className="min-h-0 flex-1 space-y-2">
         <div className="flex items-center justify-between">
@@ -841,7 +892,20 @@ function DefaultInspector({
                           <div className="truncate text-xs font-medium text-primary">
                             {node.alias || node.ip}
                           </div>
-                          <div className="font-mono text-[10px] text-muted">{node.ip}</div>
+                          <div className="truncate font-mono text-[10px] text-muted">
+                            {node.ip}
+                            {node.routed_subnets.length > 0 && (
+                              <span className="ml-1.5 text-teal-600 dark:text-teal-400">
+                                · +{node.routed_subnets.length}{" "}
+                                {node.routed_subnets.length === 1 ? "subnet" : "subnets"}
+                              </span>
+                            )}
+                            {node.routed_via_alias && (
+                              <span className="ml-1.5 text-teal-600 dark:text-teal-400">
+                                · via {node.routed_via_alias}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                       <div className="shrink-0 text-right">

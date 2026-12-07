@@ -2141,6 +2141,45 @@ async fn phase4_subnet_router_and_outbound_nat() {
             .contains(&("10.88.0.3".into(), "192.168.10.0/24".into(), 443))
     );
 
+    // Inject flow targeting LAN host 192.168.10.42 behind office-gw and inspect topology attribution
+    let now = db::now_utc();
+    let now_ns = now.timestamp_nanos_opt().unwrap() as u64;
+    t.flows.push_delta(RawFlowDelta {
+        src_ip: u32::from(std::net::Ipv4Addr::new(10, 88, 0, 3)),
+        dst_ip: u32::from(std::net::Ipv4Addr::new(192, 168, 10, 42)),
+        src_port: 52000,
+        dst_port: 443,
+        proto: 6,
+        direction: 0,
+        delta_bytes: 4096,
+        delta_packets: 8,
+        first_seen_ns: now_ns - 1_000_000_000,
+        last_seen_ns: now_ns,
+    });
+    let deltas = t.flows.drain_deltas().unwrap();
+    flush_deltas_to_db(&t.pool, deltas, now).await.unwrap();
+
+    let (st, _, topo_json) = send(
+        &t.app,
+        Method::GET,
+        "/api/v1/flows/topology?range=1h",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let topo_nodes = topo_json["nodes"].as_array().unwrap();
+    let gw_node = topo_nodes.iter().find(|n| n["ip"] == "10.88.0.2").unwrap();
+    assert_eq!(gw_node["routed_subnets"], json!(["192.168.10.0/24"]));
+    let lan_node = topo_nodes
+        .iter()
+        .find(|n| n["ip"] == "192.168.10.42")
+        .unwrap();
+    assert_eq!(lan_node["role"], "external");
+    assert_eq!(lan_node["routed_via_ip"], "10.88.0.2");
+    assert_eq!(lan_node["routed_via_alias"], "office-gw");
+    assert_eq!(lan_node["routed_via_subnet"], "192.168.10.0/24");
+
     // Disabling office-gw withdraws its kernel route and excludes its subnet from subsequent new peer defaults
     let (st, _, _) = send(
         &t.app,

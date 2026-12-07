@@ -396,6 +396,10 @@ export interface TopologyNode {
   peer_id: string | null;
   online: boolean;
   enabled: boolean;
+  routed_subnets: string[];
+  routed_via_ip: string | null;
+  routed_via_alias: string | null;
+  routed_via_subnet: string | null;
   bytes_sent: number;
   bytes_recv: number;
   total_bytes: number;
