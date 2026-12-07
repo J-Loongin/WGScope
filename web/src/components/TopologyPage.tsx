@@ -396,7 +396,8 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
           </div>
           <div className="mt-2 font-mono text-2xl font-semibold text-zinc-100">{edges.length}</div>
           <div className="mt-1 font-mono text-[11px] text-zinc-500">
-            {summary.totalFlows.toLocaleString()} flows in {range}
+            {summary.totalFlows.toLocaleString()} {summary.totalFlows === 1 ? "flow" : "flows"} in{" "}
+            {range}
           </div>
         </div>
 
@@ -604,7 +605,9 @@ function NodeInspector({
                     >
                       {counterpartIp}
                     </button>
-                    <span className="font-mono text-zinc-500">{edge.flow_count} flows</span>
+                    <span className="font-mono text-zinc-500">
+                      {edge.flow_count} {edge.flow_count === 1 ? "flow" : "flows"}
+                    </span>
                   </div>
                 </div>
               );
@@ -876,7 +879,9 @@ function DefaultInspector({
                         <span>
                           {edge.src_ip} → {edge.dst_ip}
                         </span>
-                        <span>{edge.flow_count} flows</span>
+                        <span>
+                          {edge.flow_count} {edge.flow_count === 1 ? "flow" : "flows"}
+                        </span>
                       </div>
                     </button>
                   );
