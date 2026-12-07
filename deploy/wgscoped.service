@@ -16,6 +16,7 @@ CapabilityBoundingSet=CAP_NET_ADMIN
 
 StateDirectory=wgscope
 ConfigurationDirectory=wireguard
+ConfigurationDirectoryMode=0700
 ReadWritePaths=/var/lib/wgscope /etc/wireguard
 
 NoNewPrivileges=true
