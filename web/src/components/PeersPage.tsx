@@ -113,6 +113,42 @@ function parseSubnetsInput(raw: string): string[] {
     .filter((s) => s.length > 0);
 }
 
+function AllowedIpsBadge({ value }: { value: string }) {
+  const parts = value
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+
+  if (parts.length <= 1) {
+    return <span title={value}>allowed: {parts[0] ?? "—"}</span>;
+  }
+
+  return (
+    <span className="group/allowed relative inline-flex items-center">
+      <span
+        tabIndex={0}
+        title={value}
+        className="cursor-help underline decoration-dotted underline-offset-2 hover:text-primary focus:text-primary focus:outline-none"
+      >
+        allowed: {parts[0]} +{parts.length - 1}
+      </span>
+      <div
+        role="tooltip"
+        className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-max max-w-xs rounded-lg border border-strong bg-surface px-3 py-2 text-left shadow-lg group-hover/allowed:block group-focus-within/allowed:block"
+      >
+        <div className="mb-1 font-sans text-[10px] font-semibold uppercase tracking-wider text-muted">
+          Client AllowedIPs ({parts.length})
+        </div>
+        <div className="space-y-0.5 font-mono text-[11px] text-primary">
+          {parts.map((cidr) => (
+            <div key={cidr}>{cidr}</div>
+          ))}
+        </div>
+      </div>
+    </span>
+  );
+}
+
 const STATUS_TABS: { value: PeerStatusFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "online", label: "Online" },
@@ -391,7 +427,7 @@ export function PeersPage({
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[11px] text-muted">
                     <span title={peer.public_key}>pub: {truncateKey(peer.public_key, 8)}</span>
                     <span>·</span>
-                    <span>allowed: {peer.client_allowed_ips}</span>
+                    <AllowedIpsBadge value={peer.client_allowed_ips} />
                     <span>·</span>
                     <span>keepalive: {peer.persistent_keepalive}s</span>
                     <span>·</span>
