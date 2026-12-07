@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, api } from "../api/client.ts";
 import type { PeerAclListResponse, PeerAclView, PeerWithRuntime } from "../api/types.ts";
+import { SelectDropdown, type SelectOption } from "./SelectDropdown.tsx";
 
 interface AclsPageProps {
   onNavigateToInterface: () => void;
@@ -432,11 +433,34 @@ function CreateAclModal({
   onCreated: () => void;
 }) {
   const [srcPeerId, setSrcPeerId] = useState(peers[0]?.id ?? "");
-  const [dstPeerId, setDstPeerId] = useState(peers[1]?.id ?? peers[0]?.id ?? "");
+  const [dstPeerId, setDstPeerId] = useState(peers[1]?.id ?? "");
   const [bidirectional, setBidirectional] = useState(true);
   const [remark, setRemark] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const srcOptions: SelectOption[] = peers.map((peer) => ({
+    value: peer.id,
+    label: peer.alias,
+    sublabel: peer.tunnel_ip,
+    badge: !peer.enabled ? "Disabled" : undefined,
+  }));
+
+  const dstOptions: SelectOption[] = peers.map((peer) => ({
+    value: peer.id,
+    label: peer.alias,
+    sublabel: peer.tunnel_ip,
+    badge: peer.id === srcPeerId ? "Source" : !peer.enabled ? "Disabled" : undefined,
+    disabled: peer.id === srcPeerId,
+  }));
+
+  function handleSrcChange(nextSrcId: string) {
+    setSrcPeerId(nextSrcId);
+    if (nextSrcId === dstPeerId) {
+      const alt = peers.find((p) => p.id !== nextSrcId);
+      setDstPeerId(alt?.id ?? "");
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -473,7 +497,7 @@ function CreateAclModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
+      <div className="w-full max-w-lg overflow-visible rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <h3 className="text-base font-semibold text-zinc-100">Create Peer ACL Rule</h3>
           <button
@@ -507,19 +531,15 @@ function CreateAclModal({
             >
               Source Peer *
             </label>
-            <select
+            <SelectDropdown
               id="acl-src-peer"
               value={srcPeerId}
-              onChange={(e) => setSrcPeerId(e.target.value)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
-            >
-              {peers.length === 0 && <option value="">No peers available</option>}
-              {peers.map((peer) => (
-                <option key={peer.id} value={peer.id}>
-                  {peer.alias} ({peer.tunnel_ip})
-                </option>
-              ))}
-            </select>
+              onChange={handleSrcChange}
+              options={srcOptions}
+              placeholder="Select source peer"
+              emptyText="No peers available"
+              disabled={peers.length === 0}
+            />
           </div>
 
           <div>
@@ -529,19 +549,17 @@ function CreateAclModal({
             >
               Destination Peer *
             </label>
-            <select
+            <SelectDropdown
               id="acl-dst-peer"
               value={dstPeerId}
-              onChange={(e) => setDstPeerId(e.target.value)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
-            >
-              {peers.length === 0 && <option value="">No peers available</option>}
-              {peers.map((peer) => (
-                <option key={peer.id} value={peer.id}>
-                  {peer.alias} ({peer.tunnel_ip})
-                </option>
-              ))}
-            </select>
+              onChange={setDstPeerId}
+              options={dstOptions}
+              placeholder={
+                peers.length < 2 ? "Add a second peer to select target" : "Select destination peer"
+              }
+              emptyText="No peers available"
+              disabled={peers.length === 0}
+            />
           </div>
 
           <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-4 py-3">
@@ -647,7 +665,7 @@ function EditAclModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
+      <div className="w-full max-w-lg overflow-visible rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <div>
             <h3 className="text-base font-semibold text-zinc-100">Edit ACL Rule</h3>
