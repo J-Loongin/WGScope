@@ -16,7 +16,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, api } from "../api/client.ts";
 import type {
   FlowCollectorMode,
@@ -146,6 +146,55 @@ function formatBucketLabel(isoString: string, range: FlowRange): string {
   });
 }
 
+function formatEndpointAddr(ip: string, port: number, proto: string): string {
+  const upper = proto.toUpperCase();
+  if (upper === "ICMP" || (upper !== "TCP" && upper !== "UDP" && port === 0)) {
+    return ip;
+  }
+  return `${ip}:${port}`;
+}
+
+function RoutedViaBadge({
+  viaAlias,
+  viaIp,
+  viaSubnet,
+}: {
+  viaAlias: string | null;
+  viaIp: string | null;
+  viaSubnet: string | null;
+}) {
+  const gatewayLabel = viaAlias || viaIp;
+  if (!gatewayLabel) return null;
+  return (
+    <span
+      title={viaSubnet ? `Advertised subnet: ${viaSubnet}` : "Routed LAN host"}
+      className="inline-flex items-center rounded-full border border-teal-500/30 bg-teal-500/10 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:text-teal-300"
+    >
+      via {gatewayLabel}
+    </span>
+  );
+}
+
+function QuickAliasButton({
+  ip,
+  onQuickAlias,
+}: {
+  ip: string;
+  onQuickAlias: (ip: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onQuickAlias(ip)}
+      title={`Set custom alias for ${ip}`}
+      aria-label={`Set custom alias for ${ip}`}
+      className="inline-flex items-center rounded p-0.5 text-muted transition hover:bg-surface-hover hover:text-primary"
+    >
+      <Tag className="h-3 w-3" />
+    </button>
+  );
+}
+
 function isValidIpv4(value: string): boolean {
   const parts = value.trim().split(".");
   if (parts.length !== 4) {
@@ -183,6 +232,12 @@ export function FlowsPage({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aliasesModalOpen, setAliasesModalOpen] = useState(false);
+  const [aliasModalInitialIp, setAliasModalInitialIp] = useState<string | null>(null);
+
+  function openAliasModal(initialIp: string | null) {
+    setAliasModalInitialIp(initialIp);
+    setAliasesModalOpen(true);
+  }
 
   // Reset pagination whenever filters or range change
   useEffect(() => {
@@ -358,7 +413,7 @@ export function FlowsPage({
           {/* IP Aliases Modal Trigger */}
           <button
             type="button"
-            onClick={() => setAliasesModalOpen(true)}
+            onClick={() => openAliasModal(null)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-secondary shadow-xs transition hover:border-strong hover:bg-surface-hover hover:text-primary dark:shadow-none"
           >
             <Tag className="h-3.5 w-3.5 text-muted" />
@@ -445,12 +500,14 @@ export function FlowsPage({
           subtitle="Highest outbound tunnel sources"
           items={summary?.top_sources ?? []}
           accent="sky"
+          onQuickAlias={(ip) => openAliasModal(ip)}
         />
         <TopEndpointsCard
           title="Top Destinations"
           subtitle="Highest targeted destinations"
           items={summary?.top_destinations ?? []}
           accent="emerald"
+          onQuickAlias={(ip) => openAliasModal(ip)}
         />
         <TopPortsCard items={summary?.top_ports ?? []} />
       </div>
@@ -626,7 +683,7 @@ export function FlowsPage({
               </thead>
               <tbody className="divide-y divide-subtle">
                 {flows.items.map((flow) => (
-                  <FlowRow key={flow.id} flow={flow} />
+                  <FlowRow key={flow.id} flow={flow} onQuickAlias={(ip) => openAliasModal(ip)} />
                 ))}
               </tbody>
             </table>
@@ -662,7 +719,11 @@ export function FlowsPage({
 
       {aliasesModalOpen && (
         <IpAliasesModal
-          onClose={() => setAliasesModalOpen(false)}
+          initialIp={aliasModalInitialIp}
+          onClose={() => {
+            setAliasesModalOpen(false);
+            setAliasModalInitialIp(null);
+          }}
           onUpdated={() => void loadData(false)}
         />
       )}
@@ -670,33 +731,103 @@ export function FlowsPage({
   );
 }
 
-function FlowRow({ flow }: { flow: FlowRecord }) {
+function FlowEndpointCell({
+  ip,
+  port,
+  proto,
+  alias,
+  routedViaIp,
+  routedViaAlias,
+  routedViaSubnet,
+  onQuickAlias,
+}: {
+  ip: string;
+  port: number;
+  proto: string;
+  alias: string;
+  routedViaIp: string | null;
+  routedViaAlias: string | null;
+  routedViaSubnet: string | null;
+  onQuickAlias: (ip: string) => void;
+}) {
+  const addr = formatEndpointAddr(ip, port, proto);
+  const hasRoutedVia = Boolean(routedViaAlias || routedViaIp);
+
+  if (alias) {
+    return (
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-semibold text-primary">{alias}</span>
+          <RoutedViaBadge
+            viaAlias={routedViaAlias}
+            viaIp={routedViaIp}
+            viaSubnet={routedViaSubnet}
+          />
+        </div>
+        <div className="font-mono text-[11px] text-secondary">{addr}</div>
+      </div>
+    );
+  }
+
+  if (hasRoutedVia) {
+    return (
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono text-xs font-semibold text-primary">{addr}</span>
+          <RoutedViaBadge
+            viaAlias={routedViaAlias}
+            viaIp={routedViaIp}
+            viaSubnet={routedViaSubnet}
+          />
+          <QuickAliasButton ip={ip} onQuickAlias={onQuickAlias} />
+        </div>
+        <div className="font-mono text-[10px] text-muted">{routedViaSubnet || "Routed LAN"}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="font-mono text-xs font-semibold text-primary">{addr}</span>
+        <QuickAliasButton ip={ip} onQuickAlias={onQuickAlias} />
+      </div>
+      <div className="text-[10px] text-muted">Unaliased</div>
+    </div>
+  );
+}
+
+function FlowRow({ flow, onQuickAlias }: { flow: FlowRecord; onQuickAlias: (ip: string) => void }) {
   const totalPackets = flow.packets_sent + flow.packets_recv;
   return (
     <tr className="transition hover:bg-surface-hover">
       <td className="px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           {/* Source */}
-          <div className="min-w-0">
-            <div className="text-xs font-semibold text-primary">
-              {flow.src_alias_snapshot || "Unaliased"}
-            </div>
-            <div className="font-mono text-[11px] text-secondary">
-              {flow.src_ip}:{flow.src_port}
-            </div>
-          </div>
+          <FlowEndpointCell
+            ip={flow.src_ip}
+            port={flow.src_port}
+            proto={flow.proto}
+            alias={flow.src_alias_snapshot}
+            routedViaIp={flow.src_routed_via_ip}
+            routedViaAlias={flow.src_routed_via_alias}
+            routedViaSubnet={flow.src_routed_via_subnet}
+            onQuickAlias={onQuickAlias}
+          />
 
           <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted" />
 
           {/* Destination */}
-          <div className="min-w-0">
-            <div className="text-xs font-semibold text-primary">
-              {flow.dst_alias_snapshot || "Unaliased"}
-            </div>
-            <div className="font-mono text-[11px] text-secondary">
-              {flow.dst_ip}:{flow.dst_port}
-            </div>
-          </div>
+          <FlowEndpointCell
+            ip={flow.dst_ip}
+            port={flow.dst_port}
+            proto={flow.proto}
+            alias={flow.dst_alias_snapshot}
+            routedViaIp={flow.dst_routed_via_ip}
+            routedViaAlias={flow.dst_routed_via_alias}
+            routedViaSubnet={flow.dst_routed_via_subnet}
+            onQuickAlias={onQuickAlias}
+          />
         </div>
       </td>
 
@@ -1005,11 +1136,13 @@ function TopEndpointsCard({
   subtitle,
   items,
   accent,
+  onQuickAlias,
 }: {
   title: string;
   subtitle: string;
   items: FlowSummaryResponse["top_sources"];
   accent: "sky" | "emerald";
+  onQuickAlias: (ip: string) => void;
 }) {
   const maxBytes = items.reduce((max, item) => Math.max(max, item.total_bytes), 0);
 
@@ -1030,6 +1163,7 @@ function TopEndpointsCard({
           {items.slice(0, 5).map((item) => {
             const pct =
               maxBytes > 0 ? Math.max(4, Math.round((item.total_bytes / maxBytes) * 100)) : 0;
+            const hasRoutedVia = Boolean(item.routed_via_alias || item.routed_via_ip);
             return (
               <div
                 key={item.ip}
@@ -1037,10 +1171,44 @@ function TopEndpointsCard({
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold text-primary">
-                      {item.alias || "Unaliased"}
-                    </div>
-                    <div className="font-mono text-[11px] text-secondary">{item.ip}</div>
+                    {item.alias ? (
+                      <>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-primary">
+                            {item.alias}
+                          </span>
+                          <RoutedViaBadge
+                            viaAlias={item.routed_via_alias}
+                            viaIp={item.routed_via_ip}
+                            viaSubnet={item.routed_via_subnet}
+                          />
+                        </div>
+                        <div className="font-mono text-[11px] text-secondary">{item.ip}</div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs font-semibold text-primary">
+                            {item.ip}
+                          </span>
+                          <RoutedViaBadge
+                            viaAlias={item.routed_via_alias}
+                            viaIp={item.routed_via_ip}
+                            viaSubnet={item.routed_via_subnet}
+                          />
+                          <QuickAliasButton ip={item.ip} onQuickAlias={onQuickAlias} />
+                        </div>
+                        <div className="text-[10px] text-muted">
+                          {hasRoutedVia ? (
+                            <span className="font-mono">
+                              {item.routed_via_subnet || "Routed LAN"}
+                            </span>
+                          ) : (
+                            "Unaliased"
+                          )}
+                        </div>
+                      </>
+                    )}
                   </div>
                   <div className="shrink-0 text-right">
                     <div className="font-mono text-xs font-semibold text-primary">
@@ -1129,21 +1297,38 @@ function TopPortsCard({ items }: { items: FlowSummaryResponse["top_ports"] }) {
   );
 }
 
-function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated: () => void }) {
+function IpAliasesModal({
+  initialIp,
+  onClose,
+  onUpdated,
+}: {
+  initialIp: string | null;
+  onClose: () => void;
+  onUpdated: () => void;
+}) {
   const [aliases, setAliases] = useState<IpAlias[]>([]);
   const [loading, setLoading] = useState(true);
-  const [ip, setIp] = useState("");
+  const [ip, setIp] = useState(initialIp ?? "");
   const [alias, setAlias] = useState("");
   const [remark, setRemark] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [deletingIp, setDeletingIp] = useState<string | null>(null);
   const [confirmDeleteIp, setConfirmDeleteIp] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const didPrefillRef = useRef(false);
 
   const loadAliases = useCallback(async () => {
     try {
       const res = await api.listAliases();
       setAliases(res.items);
+      if (initialIp && !didPrefillRef.current) {
+        didPrefillRef.current = true;
+        const match = res.items.find((entry) => entry.ip === initialIp);
+        if (match) {
+          setAlias(match.alias);
+          setRemark(match.remark);
+        }
+      }
       setError(null);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -1154,7 +1339,7 @@ function IpAliasesModal({ onClose, onUpdated }: { onClose: () => void; onUpdated
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [initialIp]);
 
   useEffect(() => {
     void loadAliases();

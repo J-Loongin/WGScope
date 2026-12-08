@@ -2180,6 +2180,103 @@ async fn phase4_subnet_router_and_outbound_nat() {
     assert_eq!(lan_node["routed_via_alias"], "office-gw");
     assert_eq!(lan_node["routed_via_subnet"], "192.168.10.0/24");
 
+    // Flow Audit & Summary attribute routed LAN endpoints and include peer routed_subnets when filtering
+    let (st, _, flows_by_peer) = send(
+        &t.app,
+        Method::GET,
+        &format!("/api/v1/flows?peer_id={gw_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let peer_flow_items = flows_by_peer["items"].as_array().unwrap();
+    assert_eq!(peer_flow_items.len(), 1);
+    assert_eq!(peer_flow_items[0]["dst_ip"], "192.168.10.42");
+    assert_eq!(peer_flow_items[0]["dst_routed_via_ip"], "10.88.0.2");
+    assert_eq!(peer_flow_items[0]["dst_routed_via_alias"], "office-gw");
+    assert_eq!(
+        peer_flow_items[0]["dst_routed_via_subnet"],
+        "192.168.10.0/24"
+    );
+
+    let (st, _, flows_by_gw_q) = send(
+        &t.app,
+        Method::GET,
+        "/api/v1/flows?q=office-gw",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(flows_by_gw_q["items"].as_array().unwrap().len(), 1);
+
+    let (st, _, summary_json) = send(
+        &t.app,
+        Method::GET,
+        "/api/v1/flows/summary?range=1h",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let top_dst = summary_json["top_destinations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["ip"] == "192.168.10.42")
+        .unwrap();
+    assert_eq!(top_dst["routed_via_ip"], "10.88.0.2");
+    assert_eq!(top_dst["routed_via_alias"], "office-gw");
+    assert_eq!(top_dst["routed_via_subnet"], "192.168.10.0/24");
+
+    // Assigning a custom IP alias updates existing flow queries & summary immediately
+    let (st, _, _) = send(
+        &t.app,
+        Method::PUT,
+        "/api/v1/aliases",
+        Some(&cookie),
+        Some(json!({
+            "ip": "192.168.10.42",
+            "alias": "Office NAS",
+            "remark": "Synology behind office-gw"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, flows_by_alias) = send(
+        &t.app,
+        Method::GET,
+        "/api/v1/flows?q=Office%20NAS",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let alias_items = flows_by_alias["items"].as_array().unwrap();
+    assert_eq!(alias_items.len(), 1);
+    assert_eq!(alias_items[0]["dst_alias_snapshot"], "Office NAS");
+    assert_eq!(alias_items[0]["dst_routed_via_alias"], "office-gw");
+
+    let (st, _, summary_after_alias) = send(
+        &t.app,
+        Method::GET,
+        "/api/v1/flows/summary?range=1h",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let top_dst_after = summary_after_alias["top_destinations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["ip"] == "192.168.10.42")
+        .unwrap();
+    assert_eq!(top_dst_after["alias"], "Office NAS");
+    assert_eq!(top_dst_after["routed_via_alias"], "office-gw");
+
     // Disabling office-gw withdraws its kernel route and excludes its subnet from subsequent new peer defaults
     let (st, _, _) = send(
         &t.app,

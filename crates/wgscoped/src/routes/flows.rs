@@ -60,6 +60,85 @@ pub struct ListFlowsQuery {
     pub offset: Option<i64>,
 }
 
+struct FlowEndpointResolver {
+    alias_map: HashMap<String, String>,
+    subnet_routes: Vec<(ipnet::Ipv4Net, String, String, String)>,
+}
+
+impl FlowEndpointResolver {
+    async fn load(pool: &sqlx::SqlitePool) -> Result<Self, AppError> {
+        let iface = db::get_interface(pool).await?;
+        let peers = db::list_peers(pool).await?;
+        let ip_aliases = db::list_ip_aliases(pool).await?;
+        Ok(Self::from_data(&iface, &peers, &ip_aliases))
+    }
+
+    fn from_data(
+        iface: &db::WgInterfaceRow,
+        peers: &[db::PeerRow],
+        ip_aliases: &[db::IpAliasRow],
+    ) -> Self {
+        let mut alias_map: HashMap<String, String> = HashMap::new();
+        for a in ip_aliases {
+            alias_map.insert(a.ip.clone(), a.alias.clone());
+        }
+
+        if iface.configured {
+            let hub_ip = db::strip_cidr_prefix(&iface.address_cidr).to_string();
+            if !hub_ip.is_empty() {
+                alias_map
+                    .entry(hub_ip)
+                    .or_insert_with(|| format!("{}-server", iface.name));
+            }
+        }
+
+        let mut subnet_routes: Vec<(ipnet::Ipv4Net, String, String, String)> = Vec::new();
+        for peer in peers {
+            let peer_ip = db::strip_cidr_prefix(&peer.tunnel_ip).to_string();
+            if peer_ip.is_empty() {
+                continue;
+            }
+            alias_map.insert(peer_ip.clone(), peer.alias.clone());
+            if peer.enabled {
+                for cidr in ipam::parse_routed_subnets_csv(&peer.routed_subnets) {
+                    if let Ok(net) = cidr.parse::<ipnet::Ipv4Net>() {
+                        subnet_routes.push((net, peer_ip.clone(), peer.alias.clone(), cidr));
+                    }
+                }
+            }
+        }
+        subnet_routes.sort_by(|a, b| b.0.prefix_len().cmp(&a.0.prefix_len()));
+
+        Self {
+            alias_map,
+            subnet_routes,
+        }
+    }
+
+    fn resolve_alias(&self, ip: &str, snapshot: &str) -> String {
+        self.alias_map
+            .get(ip)
+            .cloned()
+            .unwrap_or_else(|| snapshot.to_string())
+    }
+
+    fn match_routed_via(&self, ip_str: &str) -> (Option<String>, Option<String>, Option<String>) {
+        let Ok(addr) = ip_str.parse::<Ipv4Addr>() else {
+            return (None, None, None);
+        };
+        for (net, gw_ip, gw_alias, cidr) in &self.subnet_routes {
+            if net.contains(&addr) {
+                return (
+                    Some(gw_ip.clone()),
+                    Some(gw_alias.clone()),
+                    Some(cidr.clone()),
+                );
+            }
+        }
+        (None, None, None)
+    }
+}
+
 #[derive(Serialize)]
 pub struct FlowRecordDto {
     pub id: i64,
@@ -69,9 +148,15 @@ pub struct FlowRecordDto {
     pub src_ip: String,
     pub src_port: i64,
     pub src_alias_snapshot: String,
+    pub src_routed_via_ip: Option<String>,
+    pub src_routed_via_alias: Option<String>,
+    pub src_routed_via_subnet: Option<String>,
     pub dst_ip: String,
     pub dst_port: i64,
     pub dst_alias_snapshot: String,
+    pub dst_routed_via_ip: Option<String>,
+    pub dst_routed_via_alias: Option<String>,
+    pub dst_routed_via_subnet: Option<String>,
     pub proto: String,
     pub bytes_sent: i64,
     pub bytes_recv: i64,
@@ -80,9 +165,15 @@ pub struct FlowRecordDto {
     pub packets_recv: i64,
 }
 
-impl From<db::FlowRecordRow> for FlowRecordDto {
-    fn from(r: db::FlowRecordRow) -> Self {
+impl FlowRecordDto {
+    fn from_row(r: db::FlowRecordRow, resolver: &FlowEndpointResolver) -> Self {
         let total_bytes = r.bytes_sent.saturating_add(r.bytes_recv);
+        let src_alias_snapshot = resolver.resolve_alias(&r.src_ip, &r.src_alias_snapshot);
+        let dst_alias_snapshot = resolver.resolve_alias(&r.dst_ip, &r.dst_alias_snapshot);
+        let (src_routed_via_ip, src_routed_via_alias, src_routed_via_subnet) =
+            resolver.match_routed_via(&r.src_ip);
+        let (dst_routed_via_ip, dst_routed_via_alias, dst_routed_via_subnet) =
+            resolver.match_routed_via(&r.dst_ip);
         Self {
             id: r.id,
             bucket_start: r.bucket_start,
@@ -90,10 +181,16 @@ impl From<db::FlowRecordRow> for FlowRecordDto {
             last_seen_at: r.last_seen_at,
             src_ip: r.src_ip,
             src_port: r.src_port,
-            src_alias_snapshot: r.src_alias_snapshot,
+            src_alias_snapshot,
+            src_routed_via_ip,
+            src_routed_via_alias,
+            src_routed_via_subnet,
             dst_ip: r.dst_ip,
             dst_port: r.dst_port,
-            dst_alias_snapshot: r.dst_alias_snapshot,
+            dst_alias_snapshot,
+            dst_routed_via_ip,
+            dst_routed_via_alias,
+            dst_routed_via_subnet,
             proto: r.proto,
             bytes_sent: r.bytes_sent,
             bytes_recv: r.bytes_recv,
@@ -102,6 +199,40 @@ impl From<db::FlowRecordRow> for FlowRecordDto {
             packets_recv: r.packets_recv,
         }
     }
+}
+
+fn flow_matches_query(dto: &FlowRecordDto, q_lower: &str) -> bool {
+    let contains = |s: &str| s.to_lowercase().contains(q_lower);
+    let contains_opt = |opt: Option<&str>| opt.is_some_and(contains);
+    contains(&dto.src_ip)
+        || contains(&dto.dst_ip)
+        || contains(&dto.src_alias_snapshot)
+        || contains(&dto.dst_alias_snapshot)
+        || contains_opt(dto.src_routed_via_ip.as_deref())
+        || contains_opt(dto.src_routed_via_alias.as_deref())
+        || contains_opt(dto.src_routed_via_subnet.as_deref())
+        || contains_opt(dto.dst_routed_via_ip.as_deref())
+        || contains_opt(dto.dst_routed_via_alias.as_deref())
+        || contains_opt(dto.dst_routed_via_subnet.as_deref())
+        || contains(&dto.proto)
+        || dto.src_port.to_string().contains(q_lower)
+        || dto.dst_port.to_string().contains(q_lower)
+}
+
+fn ip_matches_peer_or_subnets(
+    ip: &str,
+    peer_ip: &str,
+    peer_routed_nets: &[ipnet::Ipv4Net],
+) -> bool {
+    if ip == peer_ip {
+        return true;
+    }
+    if peer_routed_nets.is_empty() {
+        return false;
+    }
+    ip.parse::<Ipv4Addr>()
+        .ok()
+        .is_some_and(|addr| peer_routed_nets.iter().any(|net| net.contains(&addr)))
 }
 
 #[derive(Serialize)]
@@ -126,20 +257,6 @@ fn parse_ipv4_param(raw: &str, name: &str) -> Result<String, AppError> {
         .map_err(|_| AppError::validation(format!("Invalid IPv4 address for {name}")))
 }
 
-fn escape_like(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() + 4);
-    for ch in input.chars() {
-        match ch {
-            '\\' | '%' | '_' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 struct FlowFilter {
     from_iso: Option<String>,
     to_iso: Option<String>,
@@ -148,7 +265,6 @@ struct FlowFilter {
     peer_ip: Option<String>,
     proto: Option<&'static str>,
     port: Option<i64>,
-    q_like: Option<String>,
 }
 
 fn push_flow_where<'a>(qb: &mut QueryBuilder<'a, Sqlite>, filter: &'a FlowFilter) {
@@ -182,23 +298,6 @@ fn push_flow_where<'a>(qb: &mut QueryBuilder<'a, Sqlite>, filter: &'a FlowFilter
             .push_bind(port)
             .push(")");
     }
-    if let Some(ref q_like) = filter.q_like {
-        qb.push(" AND (LOWER(src_ip) LIKE ")
-            .push_bind(q_like)
-            .push(" ESCAPE '\\' OR LOWER(dst_ip) LIKE ")
-            .push_bind(q_like)
-            .push(" ESCAPE '\\' OR LOWER(src_alias_snapshot) LIKE ")
-            .push_bind(q_like)
-            .push(" ESCAPE '\\' OR LOWER(dst_alias_snapshot) LIKE ")
-            .push_bind(q_like)
-            .push(" ESCAPE '\\' OR LOWER(proto) LIKE ")
-            .push_bind(q_like)
-            .push(" ESCAPE '\\' OR CAST(src_port AS TEXT) LIKE ")
-            .push_bind(q_like)
-            .push(" ESCAPE '\\' OR CAST(dst_port AS TEXT) LIKE ")
-            .push_bind(q_like)
-            .push(" ESCAPE '\\')");
-    }
 }
 
 pub async fn list_flows(
@@ -228,9 +327,16 @@ pub async fn list_flows(
         None => None,
     };
 
-    let peer_ip = match non_empty_opt(query.peer_id.as_deref()) {
+    let (peer_ip, peer_routed_nets) = match non_empty_opt(query.peer_id.as_deref()) {
         Some(pid) => match db::get_peer_by_id(&state.db, pid).await? {
-            Some(peer) => Some(db::strip_cidr_prefix(&peer.tunnel_ip).to_string()),
+            Some(peer) => {
+                let ip = db::strip_cidr_prefix(&peer.tunnel_ip).to_string();
+                let nets: Vec<ipnet::Ipv4Net> = ipam::parse_routed_subnets_csv(&peer.routed_subnets)
+                    .into_iter()
+                    .filter_map(|cidr| cidr.parse::<ipnet::Ipv4Net>().ok())
+                    .collect();
+                (Some(ip), nets)
+            }
             None => {
                 return Ok(Json(ListFlowsResponse {
                     items: Vec::new(),
@@ -238,7 +344,7 @@ pub async fn list_flows(
                 }));
             }
         },
-        None => None,
+        None => (None, Vec::new()),
     };
 
     let proto = match non_empty_opt(query.proto.as_deref()) {
@@ -267,8 +373,7 @@ pub async fn list_flows(
         None => None,
     };
 
-    let q_like = non_empty_opt(query.q.as_deref())
-        .map(|raw| format!("%{}%", escape_like(&raw.to_lowercase())));
+    let q_lower = non_empty_opt(query.q.as_deref()).map(str::to_lowercase);
 
     let sort_bytes = match non_empty_opt(query.sort.as_deref()) {
         None | Some("last_seen") => false,
@@ -282,21 +387,62 @@ pub async fn list_flows(
 
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let offset = query.offset.unwrap_or(0).max(0);
+    let resolver = FlowEndpointResolver::load(&state.db).await?;
+
+    let use_enriched_filter = !peer_routed_nets.is_empty() || q_lower.is_some();
+
+    if !use_enriched_filter {
+        let filter = FlowFilter {
+            from_iso,
+            to_iso,
+            src_ip,
+            dst_ip,
+            peer_ip,
+            proto,
+            port,
+        };
+
+        let mut count_qb = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM flow_records");
+        push_flow_where(&mut count_qb, &filter);
+        let (total,): (i64,) = count_qb.build_query_as().fetch_one(&state.db).await?;
+
+        let mut rows_qb = QueryBuilder::<Sqlite>::new(
+            "SELECT id, bucket_start, first_seen_at, last_seen_at,
+                    src_ip, src_port, src_alias_snapshot,
+                    dst_ip, dst_port, dst_alias_snapshot,
+                    proto, bytes_sent, bytes_recv, packets_sent, packets_recv
+             FROM flow_records",
+        );
+        push_flow_where(&mut rows_qb, &filter);
+        if sort_bytes {
+            rows_qb.push(" ORDER BY (bytes_sent + bytes_recv) DESC, last_seen_at DESC, id DESC");
+        } else {
+            rows_qb.push(" ORDER BY last_seen_at DESC, id DESC");
+        }
+        rows_qb
+            .push(" LIMIT ")
+            .push_bind(limit)
+            .push(" OFFSET ")
+            .push_bind(offset);
+
+        let rows: Vec<db::FlowRecordRow> = rows_qb.build_query_as().fetch_all(&state.db).await?;
+        let items = rows
+            .into_iter()
+            .map(|r| FlowRecordDto::from_row(r, &resolver))
+            .collect();
+
+        return Ok(Json(ListFlowsResponse { items, total }));
+    }
 
     let filter = FlowFilter {
         from_iso,
         to_iso,
         src_ip,
         dst_ip,
-        peer_ip,
+        peer_ip: None,
         proto,
         port,
-        q_like,
     };
-
-    let mut count_qb = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM flow_records");
-    push_flow_where(&mut count_qb, &filter);
-    let (total,): (i64,) = count_qb.build_query_as().fetch_one(&state.db).await?;
 
     let mut rows_qb = QueryBuilder::<Sqlite>::new(
         "SELECT id, bucket_start, first_seen_at, last_seen_at,
@@ -311,14 +457,34 @@ pub async fn list_flows(
     } else {
         rows_qb.push(" ORDER BY last_seen_at DESC, id DESC");
     }
-    rows_qb
-        .push(" LIMIT ")
-        .push_bind(limit)
-        .push(" OFFSET ")
-        .push_bind(offset);
 
     let rows: Vec<db::FlowRecordRow> = rows_qb.build_query_as().fetch_all(&state.db).await?;
-    let items = rows.into_iter().map(FlowRecordDto::from).collect();
+    let matched: Vec<FlowRecordDto> = rows
+        .into_iter()
+        .map(|r| FlowRecordDto::from_row(r, &resolver))
+        .filter(|dto| {
+            if let Some(ref target_ip) = peer_ip {
+                if !ip_matches_peer_or_subnets(&dto.src_ip, target_ip, &peer_routed_nets)
+                    && !ip_matches_peer_or_subnets(&dto.dst_ip, target_ip, &peer_routed_nets)
+                {
+                    return false;
+                }
+            }
+            if let Some(ref q) = q_lower {
+                if !flow_matches_query(dto, q) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    let total = i64::try_from(matched.len()).unwrap_or(i64::MAX);
+    let items = matched
+        .into_iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .collect();
 
     Ok(Json(ListFlowsResponse { items, total }))
 }
@@ -338,14 +504,43 @@ pub struct TimeseriesPoint {
     pub flows: i64,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize)]
-pub struct TopIpEntry {
+#[derive(Debug, Clone, FromRow)]
+struct TopIpAggRow {
     pub ip: String,
     pub alias: String,
     pub bytes_sent: i64,
     pub bytes_recv: i64,
     pub total_bytes: i64,
     pub flows: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TopIpEntry {
+    pub ip: String,
+    pub alias: String,
+    pub routed_via_ip: Option<String>,
+    pub routed_via_alias: Option<String>,
+    pub routed_via_subnet: Option<String>,
+    pub bytes_sent: i64,
+    pub bytes_recv: i64,
+    pub total_bytes: i64,
+    pub flows: i64,
+}
+
+fn enrich_top_ip(row: TopIpAggRow, resolver: &FlowEndpointResolver) -> TopIpEntry {
+    let alias = resolver.resolve_alias(&row.ip, &row.alias);
+    let (routed_via_ip, routed_via_alias, routed_via_subnet) = resolver.match_routed_via(&row.ip);
+    TopIpEntry {
+        ip: row.ip,
+        alias,
+        routed_via_ip,
+        routed_via_alias,
+        routed_via_subnet,
+        bytes_sent: row.bytes_sent,
+        bytes_recv: row.bytes_recv,
+        total_bytes: row.total_bytes,
+        flows: row.flows,
+    }
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -414,7 +609,6 @@ fn resolve_range_filter(query: &FlowSummaryQuery) -> Result<(String, bool, FlowF
         peer_ip: None,
         proto: None,
         port: None,
-        q_like: None,
     };
 
     Ok((range_str, hourly_buckets, filter))
@@ -462,7 +656,7 @@ pub async fn get_flow_summary(
     );
     push_flow_where(&mut src_qb, &filter);
     src_qb.push(" GROUP BY src_ip ORDER BY total_bytes DESC, ip ASC LIMIT 10");
-    let top_sources: Vec<TopIpEntry> = src_qb.build_query_as().fetch_all(&state.db).await?;
+    let raw_top_sources: Vec<TopIpAggRow> = src_qb.build_query_as().fetch_all(&state.db).await?;
 
     let mut dst_qb = QueryBuilder::<Sqlite>::new(
         "SELECT dst_ip AS ip,
@@ -475,7 +669,18 @@ pub async fn get_flow_summary(
     );
     push_flow_where(&mut dst_qb, &filter);
     dst_qb.push(" GROUP BY dst_ip ORDER BY total_bytes DESC, ip ASC LIMIT 10");
-    let top_destinations: Vec<TopIpEntry> = dst_qb.build_query_as().fetch_all(&state.db).await?;
+    let raw_top_destinations: Vec<TopIpAggRow> =
+        dst_qb.build_query_as().fetch_all(&state.db).await?;
+
+    let resolver = FlowEndpointResolver::load(&state.db).await?;
+    let top_sources = raw_top_sources
+        .into_iter()
+        .map(|row| enrich_top_ip(row, &resolver))
+        .collect();
+    let top_destinations = raw_top_destinations
+        .into_iter()
+        .map(|row| enrich_top_ip(row, &resolver))
+        .collect();
 
     let mut ports_qb = QueryBuilder::<Sqlite>::new(
         "SELECT proto,
@@ -579,20 +784,18 @@ pub async fn get_flow_topology(
         (false, HashMap::new())
     };
 
-    let mut alias_map: HashMap<String, String> = HashMap::new();
-    for a in ip_aliases {
-        alias_map.insert(a.ip, a.alias);
-    }
+    let resolver = FlowEndpointResolver::from_data(&iface, &peers, &ip_aliases);
 
     let mut nodes_map: HashMap<String, TopologyNode> = HashMap::new();
 
     if iface.configured {
         let hub_ip = db::strip_cidr_prefix(&iface.address_cidr).to_string();
         if !hub_ip.is_empty() {
-            let hub_alias = alias_map
-                .entry(hub_ip.clone())
-                .or_insert_with(|| format!("{}-server", iface.name))
-                .clone();
+            let hub_alias = resolver
+                .alias_map
+                .get(&hub_ip)
+                .cloned()
+                .unwrap_or_else(|| format!("{}-server", iface.name));
             nodes_map.insert(
                 hub_ip.clone(),
                 TopologyNode {
@@ -616,23 +819,14 @@ pub async fn get_flow_topology(
     }
 
     let now_epoch = db::now_utc().timestamp();
-    let mut subnet_routes: Vec<(ipnet::Ipv4Net, String, String, String)> = Vec::new();
 
     for peer in &peers {
         let peer_ip = db::strip_cidr_prefix(&peer.tunnel_ip).to_string();
         if peer_ip.is_empty() {
             continue;
         }
-        alias_map.insert(peer_ip.clone(), peer.alias.clone());
         let dto = build_peer_with_runtime(peer, runtime_map.get(&peer.public_key), now_epoch);
         let peer_subnets = ipam::parse_routed_subnets_csv(&peer.routed_subnets);
-        if peer.enabled {
-            for cidr in &peer_subnets {
-                if let Ok(net) = cidr.parse::<ipnet::Ipv4Net>() {
-                    subnet_routes.push((net, peer_ip.clone(), peer.alias.clone(), cidr.clone()));
-                }
-            }
-        }
         nodes_map.insert(
             peer_ip.clone(),
             TopologyNode {
@@ -653,23 +847,6 @@ pub async fn get_flow_topology(
             },
         );
     }
-
-    subnet_routes.sort_by(|a, b| b.0.prefix_len().cmp(&a.0.prefix_len()));
-    let match_routed_via = |ip_str: &str| -> (Option<String>, Option<String>, Option<String>) {
-        let Ok(addr) = ip_str.parse::<Ipv4Addr>() else {
-            return (None, None, None);
-        };
-        for (net, gw_ip, gw_alias, cidr) in &subnet_routes {
-            if net.contains(&addr) {
-                return (
-                    Some(gw_ip.clone()),
-                    Some(gw_alias.clone()),
-                    Some(cidr.clone()),
-                );
-            }
-        }
-        (None, None, None)
-    };
 
     let mut qb = QueryBuilder::<Sqlite>::new(
         "SELECT src_ip,
@@ -693,12 +870,9 @@ pub async fn get_flow_topology(
         let row_total = row.bytes_sent.saturating_add(row.bytes_recv);
 
         let src_node = nodes_map.entry(row.src_ip.clone()).or_insert_with(|| {
-            let alias = alias_map
-                .get(&row.src_ip)
-                .cloned()
-                .unwrap_or_else(|| row.src_alias_snapshot.clone());
+            let alias = resolver.resolve_alias(&row.src_ip, &row.src_alias_snapshot);
             let (routed_via_ip, routed_via_alias, routed_via_subnet) =
-                match_routed_via(&row.src_ip);
+                resolver.match_routed_via(&row.src_ip);
             TopologyNode {
                 ip: row.src_ip.clone(),
                 alias,
@@ -726,12 +900,9 @@ pub async fn get_flow_topology(
 
         if row.dst_ip != row.src_ip {
             let dst_node = nodes_map.entry(row.dst_ip.clone()).or_insert_with(|| {
-                let alias = alias_map
-                    .get(&row.dst_ip)
-                    .cloned()
-                    .unwrap_or_else(|| row.dst_alias_snapshot.clone());
+                let alias = resolver.resolve_alias(&row.dst_ip, &row.dst_alias_snapshot);
                 let (routed_via_ip, routed_via_alias, routed_via_subnet) =
-                    match_routed_via(&row.dst_ip);
+                    resolver.match_routed_via(&row.dst_ip);
                 TopologyNode {
                     ip: row.dst_ip.clone(),
                     alias,

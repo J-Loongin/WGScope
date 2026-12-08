@@ -305,9 +305,15 @@ export interface FlowRecord {
   src_ip: string;
   src_port: number;
   src_alias_snapshot: string;
+  src_routed_via_ip: string | null;
+  src_routed_via_alias: string | null;
+  src_routed_via_subnet: string | null;
   dst_ip: string;
   dst_port: number;
   dst_alias_snapshot: string;
+  dst_routed_via_ip: string | null;
+  dst_routed_via_alias: string | null;
+  dst_routed_via_subnet: string | null;
   proto: string;
   bytes_sent: number;
   bytes_recv: number;
@@ -345,6 +351,9 @@ export interface FlowTimeseriesPoint {
 export interface FlowTopEndpoint {
   ip: string;
   alias: string;
+  routed_via_ip: string | null;
+  routed_via_alias: string | null;
+  routed_via_subnet: string | null;
   bytes_sent: number;
   bytes_recv: number;
   total_bytes: number;

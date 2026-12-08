@@ -377,14 +377,14 @@ Query params:
 - `to` (optional ISO-8601 UTC timestamp)
 - `src_ip` (optional exact IPv4 match, e.g. `10.88.0.2`)
 - `dst_ip` (optional exact IPv4 match)
-- `peer_id` (optional peer ID; matches records where either `src_ip` or `dst_ip` equals the peer's IPv4 address without `/32`)
+- `peer_id` (optional peer ID; matches records where either `src_ip` or `dst_ip` equals the peer's IPv4 address without `/32` or falls inside any of that peer's `routed_subnets`)
 - `proto` (optional: `all` | `TCP` | `UDP` | `ICMP` | `OTHER`, case-insensitive)
 - `port` (optional u16 matching `dst_port` or `src_port`)
-- `q` (optional case-insensitive substring matching `src_ip`, `dst_ip`, `src_alias_snapshot`, `dst_alias_snapshot`, `proto`, or port string)
+- `q` (optional case-insensitive substring matching `src_ip`, `dst_ip`, resolved `src_alias_snapshot` / `dst_alias_snapshot`, `src_routed_via_*` / `dst_routed_via_*`, `proto`, or port string)
 - `sort`: `last_seen` (default) | `bytes`
 - `limit` (default `50`, max `200`), `offset` (default `0`)
 
-Response `200`:
+Response `200` (each item resolves `src_alias_snapshot` / `dst_alias_snapshot` against current peer / interface / custom IP aliases and attributes routed LAN endpoints via `*_routed_via_*`):
 ```json
 {
   "items": [
@@ -396,9 +396,15 @@ Response `200`:
       "src_ip": "10.88.0.2",
       "src_port": 54120,
       "src_alias_snapshot": "wg-client",
+      "src_routed_via_ip": null,
+      "src_routed_via_alias": null,
+      "src_routed_via_subnet": null,
       "dst_ip": "10.88.0.1",
       "dst_port": 22,
       "dst_alias_snapshot": "wg-server",
+      "dst_routed_via_ip": null,
+      "dst_routed_via_alias": null,
+      "dst_routed_via_subnet": null,
       "proto": "TCP",
       "bytes_sent": 4096,
       "bytes_recv": 16384,
@@ -436,6 +442,9 @@ Response `200`:
     {
       "ip": "10.88.0.2",
       "alias": "wg-client",
+      "routed_via_ip": null,
+      "routed_via_alias": null,
+      "routed_via_subnet": null,
       "bytes_sent": 40960,
       "bytes_recv": 102400,
       "total_bytes": 143360,
@@ -446,6 +455,9 @@ Response `200`:
     {
       "ip": "10.88.0.1",
       "alias": "wg-server",
+      "routed_via_ip": null,
+      "routed_via_alias": null,
+      "routed_via_subnet": null,
       "bytes_sent": 40960,
       "bytes_recv": 102400,
       "total_bytes": 143360,
