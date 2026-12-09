@@ -69,6 +69,10 @@ interface HopLink {
   key: string;
   leftIp: string;
   rightIp: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
   d: string;
   pillX: number;
   pillY: number;
@@ -79,13 +83,16 @@ interface HopLink {
   strokeWidth: number;
   protocols: string[];
   logicalEdges: TopologyEdge[];
-  isTransit: boolean;
 }
 
 interface DirectConversation {
   key: string;
   leftIp: string;
   rightIp: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
   d: string;
   pillX: number;
   pillY: number;
@@ -127,16 +134,8 @@ interface GraphPalette {
   hubFill: string;
   hubStroke: string;
   hubBadgeFill: string;
+  hubBadgeStroke: string;
   hubBadgeText: string;
-  extFill: string;
-  extStroke: string;
-  extDot: string;
-  routedFill: string;
-  routedStroke: string;
-  routedDot: string;
-  broadcastFill: string;
-  broadcastStroke: string;
-  broadcastDot: string;
   subnetFrameFill: string;
   subnetFrameStroke: string;
   subnetFrameText: string;
@@ -155,10 +154,8 @@ interface GraphPalette {
   pillActiveFill: string;
   pillActiveStroke: string;
   pillActiveText: string;
-  badgeFill: string;
-  badgeActiveFill: string;
-  badgeText: string;
-  badgeActiveText: string;
+  trafficActiveText: string;
+  transitText: string;
   titleText: string;
   subtitleText: string;
   mutedText: string;
@@ -166,49 +163,39 @@ interface GraphPalette {
 
 const DARK_PALETTE: GraphPalette = {
   dotGrid: "#27272a",
-  glowInner: "rgba(16, 185, 129, 0.07)",
-  glowMid: "rgba(6, 182, 212, 0.03)",
+  glowInner: "rgba(16, 185, 129, 0.05)",
+  glowMid: "rgba(6, 182, 212, 0.02)",
   glowOuter: "rgba(9, 9, 11, 0)",
   colHeader: "#71717a",
-  cardFill: "rgba(24, 24, 27, 0.94)",
+  cardFill: "rgba(24, 24, 27, 0.96)",
   cardStroke: "#27272a",
   cardHoverStroke: "#38bdf8",
   cardSelectedStroke: "#34d399",
-  hubFill: "rgba(8, 47, 73, 0.94)",
-  hubStroke: "#0284c7",
-  hubBadgeFill: "rgba(34, 211, 238, 0.16)",
-  hubBadgeText: "#67e8f9",
-  extFill: "rgba(30, 27, 75, 0.88)",
-  extStroke: "#6366f1",
-  extDot: "#a5b4fc",
-  routedFill: "rgba(4, 47, 46, 0.92)",
-  routedStroke: "#0d9488",
-  routedDot: "#2dd4bf",
-  broadcastFill: "rgba(39, 39, 42, 0.88)",
-  broadcastStroke: "#52525b",
-  broadcastDot: "#a1a1aa",
-  subnetFrameFill: "rgba(4, 47, 46, 0.25)",
+  hubFill: "rgba(12, 30, 44, 0.96)",
+  hubStroke: "#0369a1",
+  hubBadgeFill: "rgba(14, 165, 233, 0.16)",
+  hubBadgeStroke: "rgba(56, 189, 248, 0.45)",
+  hubBadgeText: "#7dd3fc",
+  subnetFrameFill: "rgba(4, 47, 46, 0.22)",
   subnetFrameStroke: "#0f766e",
   subnetFrameText: "#5eead4",
-  idleSubnetFill: "rgba(4, 47, 46, 0.55)",
-  idleSubnetStroke: "#0d9488",
+  idleSubnetFill: "rgba(24, 24, 27, 0.72)",
+  idleSubnetStroke: "#0f766e",
   skeletonStroke: "#3f3f46",
   skeletonSubnetStroke: "#115e59",
-  edgeDefault: "#0284c7",
+  edgeDefault: "#0ea5e9",
   edgeActive: "#10b981",
   edgeDim: "#27272a",
-  pulseDefault: "#38bdf8",
+  pulseDefault: "#7dd3fc",
   pulseActive: "#6ee7b7",
-  pillFill: "rgba(9, 9, 11, 0.94)",
-  pillStroke: "#27272a",
-  pillText: "#e4e4e7",
+  pillFill: "#18181b",
+  pillStroke: "#3f3f46",
+  pillText: "#f4f4f5",
   pillActiveFill: "#062c22",
   pillActiveStroke: "#10b981",
   pillActiveText: "#6ee7b7",
-  badgeFill: "rgba(39, 39, 42, 0.85)",
-  badgeActiveFill: "rgba(16, 185, 129, 0.16)",
-  badgeText: "#a1a1aa",
-  badgeActiveText: "#6ee7b7",
+  trafficActiveText: "#34d399",
+  transitText: "#38bdf8",
   titleText: "#f4f4f5",
   subtitleText: "#a1a1aa",
   mutedText: "#71717a",
@@ -216,65 +203,50 @@ const DARK_PALETTE: GraphPalette = {
 
 const LIGHT_PALETTE: GraphPalette = {
   dotGrid: "#cbd5e1",
-  glowInner: "rgba(16, 185, 129, 0.05)",
-  glowMid: "rgba(2, 132, 199, 0.025)",
+  glowInner: "rgba(14, 165, 233, 0.03)",
+  glowMid: "rgba(16, 185, 129, 0.015)",
   glowOuter: "rgba(248, 250, 252, 0)",
   colHeader: "#64748b",
-  cardFill: "rgba(255, 255, 255, 0.96)",
-  cardStroke: "#cbd5e1",
+  cardFill: "#ffffff",
+  cardStroke: "#e2e8f0",
   cardHoverStroke: "#0284c7",
   cardSelectedStroke: "#059669",
-  hubFill: "#f0f9ff",
-  hubStroke: "#0284c7",
+  hubFill: "#f8fafc",
+  hubStroke: "#bae6fd",
   hubBadgeFill: "#e0f2fe",
+  hubBadgeStroke: "#7dd3fc",
   hubBadgeText: "#0369a1",
-  extFill: "#eef2ff",
-  extStroke: "#6366f1",
-  extDot: "#6366f1",
-  routedFill: "#f0fdfa",
-  routedStroke: "#0d9488",
-  routedDot: "#0d9488",
-  broadcastFill: "#f8fafc",
-  broadcastStroke: "#94a3b8",
-  broadcastDot: "#64748b",
-  subnetFrameFill: "rgba(240, 253, 250, 0.65)",
-  subnetFrameStroke: "#14b8a6",
+  subnetFrameFill: "rgba(240, 253, 250, 0.55)",
+  subnetFrameStroke: "#5eead4",
   subnetFrameText: "#0f766e",
-  idleSubnetFill: "rgba(240, 253, 250, 0.88)",
-  idleSubnetStroke: "#14b8a6",
+  idleSubnetFill: "rgba(255, 255, 255, 0.85)",
+  idleSubnetStroke: "#99f6e4",
   skeletonStroke: "#cbd5e1",
-  skeletonSubnetStroke: "#5eead4",
+  skeletonSubnetStroke: "#99f6e4",
   edgeDefault: "#0284c7",
   edgeActive: "#059669",
   edgeDim: "#cbd5e1",
   pulseDefault: "#38bdf8",
-  pulseActive: "#10b981",
-  pillFill: "rgba(255, 255, 255, 0.97)",
+  pulseActive: "#34d399",
+  pillFill: "#ffffff",
   pillStroke: "#cbd5e1",
   pillText: "#0f172a",
   pillActiveFill: "#ecfdf5",
   pillActiveStroke: "#059669",
   pillActiveText: "#065f46",
-  badgeFill: "#f1f5f9",
-  badgeActiveFill: "#ecfdf5",
-  badgeText: "#475569",
-  badgeActiveText: "#047857",
+  trafficActiveText: "#059669",
+  transitText: "#0284c7",
   titleText: "#0f172a",
-  subtitleText: "#475569",
-  mutedText: "#64748b",
+  subtitleText: "#64748b",
+  mutedText: "#94a3b8",
 };
 
-const SVG_WIDTH = 1120;
-const SVG_HEIGHT = 520;
-const CENTER_X = SVG_WIDTH / 2;
-const CENTER_Y = SVG_HEIGHT / 2;
-const NODE_W = 196;
-const NODE_H = 56;
-const HUB_W = 192;
-const HUB_H = 66;
-const COL_GAP = 86;
-const ROW_GAP = 16;
-const BLOCK_GAP = 28;
+const NODE_W = 216;
+const NODE_H = 60;
+const HUB_W = 216;
+const HUB_H = 64;
+const ROW_GAP = 14;
+const BLOCK_GAP = 26;
 const MIN_ZOOM = 0.6;
 const MAX_ZOOM = 2.0;
 
@@ -298,32 +270,58 @@ function compareNodesByIp(a: TopologyNode, b: TopologyNode): number {
   return a.ip.localeCompare(b.ip);
 }
 
-function truncateLabel(text: string, maxLen = 14): string {
+function truncateLabel(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text;
   return `${text.slice(0, maxLen - 1)}…`;
 }
 
-function getPeerStatusVisual(
+function getNodeVisualMeta(
   node: TopologyNode,
   isDark: boolean,
 ): {
-  dot: string;
-  ring: string;
-  accentStroke: string;
+  accent: string;
+  roleLabel: string;
 } {
+  if (node.role === "hub") {
+    return {
+      accent: isDark ? "#38bdf8" : "#0284c7",
+      roleLabel: "Hub",
+    };
+  }
+  if (node.role === "external") {
+    if (node.is_broadcast) {
+      return {
+        accent: isDark ? "#71717a" : "#94a3b8",
+        roleLabel: "Broadcast",
+      };
+    }
+    if (node.routed_via_ip) {
+      return {
+        accent: isDark ? "#2dd4bf" : "#0d9488",
+        roleLabel: "Routed LAN",
+      };
+    }
+    return {
+      accent: isDark ? "#818cf8" : "#6366f1",
+      roleLabel: "External",
+    };
+  }
   if (!node.enabled) {
-    return isDark
-      ? { dot: "#fbbf24", ring: "rgba(245, 158, 11, 0.22)", accentStroke: "#d97706" }
-      : { dot: "#d97706", ring: "rgba(217, 119, 6, 0.16)", accentStroke: "#d97706" };
+    return {
+      accent: isDark ? "#fbbf24" : "#d97706",
+      roleLabel: "Disabled",
+    };
   }
   if (node.online) {
-    return isDark
-      ? { dot: "#34d399", ring: "rgba(16, 185, 129, 0.28)", accentStroke: "#10b981" }
-      : { dot: "#059669", ring: "rgba(5, 150, 105, 0.16)", accentStroke: "#059669" };
+    return {
+      accent: isDark ? "#34d399" : "#10b981",
+      roleLabel: "Online",
+    };
   }
-  return isDark
-    ? { dot: "#71717a", ring: "rgba(113, 113, 122, 0.2)", accentStroke: "#3f3f46" }
-    : { dot: "#94a3b8", ring: "rgba(148, 163, 184, 0.2)", accentStroke: "#cbd5e1" };
+  return {
+    accent: isDark ? "#52525b" : "#94a3b8",
+    roleLabel: "Offline",
+  };
 }
 
 function bezierPointAt(
@@ -354,7 +352,7 @@ function buildHorizontalBezier(
 ): { d: string; pillX: number; pillY: number } {
   const span = Math.abs(x2 - x1);
   const sign = x2 >= x1 ? 1 : -1;
-  const handle = Math.max(36, span * 0.45);
+  const handle = Math.max(30, span * 0.45);
   const cx1 = x1 + sign * handle;
   const cy1 = y1;
   const cx2 = x2 - sign * handle;
@@ -371,7 +369,7 @@ function buildDirectConversationPath(
   left: PlacedNode,
   right: PlacedNode,
   arcSlot: number,
-): { d: string; pillX: number; pillY: number } {
+): { x1: number; y1: number; x2: number; y2: number; d: string; pillX: number; pillY: number } {
   if (left.colIndex === right.colIndex) {
     const dir = left.colIndex <= 1 ? -1 : 1;
     const x1 = left.x + dir * (left.w / 2);
@@ -384,6 +382,10 @@ function buildDirectConversationPath(
     const pillX = 0.25 * x1 + 0.5 * cx + 0.25 * x2;
     const pillY = 0.25 * y1 + 0.5 * cy + 0.25 * y2;
     return {
+      x1,
+      y1,
+      x2,
+      y2,
       d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`,
       pillX,
       pillY,
@@ -398,7 +400,8 @@ function buildDirectConversationPath(
 
   if (colSpan === 1) {
     const pillT = right.node.role === "hub" ? 0.36 : left.node.role === "hub" ? 0.64 : 0.5;
-    return buildHorizontalBezier(x1, y1, x2, y2, pillT);
+    const { d, pillX, pillY } = buildHorizontalBezier(x1, y1, x2, y2, pillT);
+    return { x1, y1, x2, y2, d, pillX, pillY };
   }
 
   // Span >= 2 columns: bow cleanly over or under intermediate columns so it avoids crossing cards
@@ -410,6 +413,10 @@ function buildDirectConversationPath(
   const pillX = 0.25 * x1 + 0.5 * cx + 0.25 * x2;
   const pillY = 0.25 * y1 + 0.5 * cy + 0.25 * y2;
   return {
+    x1,
+    y1,
+    x2,
+    y2,
     d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`,
     pillX,
     pillY,
@@ -419,7 +426,7 @@ function buildDirectConversationPath(
 function centerColumnVertically(
   items: { y: number; h: number }[],
   frames: SubnetGroupFrame[] = [],
-  targetCenterY = CENTER_Y,
+  targetCenterY = 0,
 ) {
   if (items.length === 0) return;
   let minY = Infinity;
@@ -437,7 +444,10 @@ function centerColumnVertically(
   }
 }
 
-function computeLayeredLayout(nodes: TopologyNode[]): {
+function computeLayeredLayout(
+  nodes: TopologyNode[],
+  containerW: number,
+): {
   placedMap: Map<string, PlacedNode>;
   columnHeaders: ColumnHeader[];
   subnetFrames: SubnetGroupFrame[];
@@ -482,15 +492,37 @@ function computeLayeredLayout(nodes: TopologyNode[]): {
   const gatewayIpSet = new Set(gatewayPeers.map((g) => g.ip));
   const clientPeers = peers.filter((p) => !gatewayIpSet.has(p.ip));
 
-  const colStride = NODE_W + COL_GAP;
+  const totalColsEstimate =
+    gatewayPeers.length > 0
+      ? (clientPeers.length > 0 ? 1 : 0) + (hubs.length > 0 ? 1 : 0) + 2
+      : directExternals.length > 0
+        ? (clientPeers.length > 0 ? 1 : 0) + (hubs.length > 0 ? 1 : 0) + 1
+        : clientPeers.length >= 2
+          ? hubs.length > 0
+            ? 3
+            : 2
+          : (clientPeers.length > 0 ? 1 : 0) + (hubs.length > 0 ? 1 : 0);
+
+  const usableW = Math.max(320, containerW - 64);
+  const colGap =
+    totalColsEstimate > 1
+      ? Math.max(
+          52,
+          Math.min(
+            108,
+            Math.floor((usableW - totalColsEstimate * NODE_W) / (totalColsEstimate - 1)),
+          ),
+        )
+      : 80;
+  const colStride = NODE_W + colGap;
   const colCenterX = (colIdx: number, totalCols: number) =>
-    CENTER_X + (colIdx - (totalCols - 1) / 2) * colStride;
+    (colIdx - (totalCols - 1) / 2) * colStride;
 
   const placeSimpleColumn = (colNodes: TopologyNode[], colIndex: number, x: number) => {
     const totalH =
       colNodes.length * (colNodes[0]?.role === "hub" ? HUB_H : NODE_H) +
       Math.max(0, colNodes.length - 1) * ROW_GAP;
-    let curY = CENTER_Y - totalH / 2;
+    let curY = -totalH / 2;
     const items: PlacedNode[] = [];
     for (const node of colNodes) {
       const isHub = node.role === "hub";
@@ -526,7 +558,6 @@ function computeLayeredLayout(nodes: TopologyNode[]): {
     const gwX = colCenterX(gwColIdx, totalCols);
     const targetX = colCenterX(targetColIdx, totalCols);
 
-    const gwPlacedList: PlacedNode[] = [];
     const targetItemsForCentering: { y: number; h: number }[] = [];
     const framesForCentering: SubnetGroupFrame[] = [];
 
@@ -661,7 +692,6 @@ function computeLayeredLayout(nodes: TopologyNode[]): {
         transitBytes: 0,
       };
       placedMap.set(gw.ip, gwPlaced);
-      gwPlacedList.push(gwPlaced);
       targetItemsForCentering.push(gwPlaced);
     });
 
@@ -686,7 +716,7 @@ function computeLayeredLayout(nodes: TopologyNode[]): {
       });
     }
 
-    centerColumnVertically(targetItemsForCentering, framesForCentering, CENTER_Y);
+    centerColumnVertically(targetItemsForCentering, framesForCentering, 0);
 
     if (hasClients) {
       placeSimpleColumn(clientPeers, clientColIdx, colCenterX(clientColIdx, totalCols));
@@ -695,7 +725,6 @@ function computeLayeredLayout(nodes: TopologyNode[]): {
       placeSimpleColumn(hubs, hubColIdx, colCenterX(hubColIdx, totalCols));
     }
 
-    // Column headers aligned on one clean top baseline
     let minTopY = Infinity;
     for (const p of placedMap.values()) {
       minTopY = Math.min(minTopY, p.y - p.h / 2);
@@ -706,7 +735,7 @@ function computeLayeredLayout(nodes: TopologyNode[]): {
     for (const idle of idleSubnets) {
       minTopY = Math.min(minTopY, idle.y - idle.h / 2);
     }
-    const headerY = minTopY - 22;
+    const headerY = minTopY - 20;
 
     if (hasClients) {
       columnHeaders.push({
@@ -757,7 +786,7 @@ function computeLayeredLayout(nodes: TopologyNode[]): {
     for (const p of placedMap.values()) {
       minTopY = Math.min(minTopY, p.y - p.h / 2);
     }
-    const headerY = minTopY - 22;
+    const headerY = minTopY - 20;
 
     if (hasPeers) {
       columnHeaders.push({
@@ -801,7 +830,7 @@ function computeLayeredLayout(nodes: TopologyNode[]): {
     for (const p of placedMap.values()) {
       minTopY = Math.min(minTopY, p.y - p.h / 2);
     }
-    const headerY = minTopY - 22;
+    const headerY = minTopY - 20;
 
     columnHeaders.push({
       key: "peers-left",
@@ -842,7 +871,7 @@ function computeLayeredLayout(nodes: TopologyNode[]): {
     for (const p of placedMap.values()) {
       minTopY = Math.min(minTopY, p.y - p.h / 2);
     }
-    const headerY = minTopY - 22;
+    const headerY = minTopY - 20;
 
     if (hasPeers) {
       columnHeaders.push({
@@ -862,7 +891,7 @@ function computeLayeredLayout(nodes: TopologyNode[]): {
     }
   }
 
-  // Structural WireGuard skeleton links (always clarify Hub <-> Peer and Gateway <-> LAN topology)
+  // Structural WireGuard skeleton links
   const primaryHub = hubs[0] ? (placedMap.get(hubs[0].ip) ?? null) : null;
   if (primaryHub) {
     for (const peer of peers) {
@@ -1003,8 +1032,8 @@ function getCardLabel(node: TopologyNode): {
 
     if (node.is_broadcast) {
       return {
-        title: hasDistinctAlias ? truncateLabel(node.alias, 13) : node.ip,
-        subtitle: hasDistinctAlias ? `${node.ip} · Broadcast` : "Broadcast",
+        title: hasDistinctAlias ? truncateLabel(node.alias, 12) : node.ip,
+        subtitle: hasDistinctAlias ? node.ip : "Subnet broadcast",
         titleMono: !hasDistinctAlias,
       };
     }
@@ -1012,21 +1041,21 @@ function getCardLabel(node: TopologyNode): {
     if (viaName) {
       const suffix = isSingleHostSlash32 ? " · /32" : "";
       return {
-        title: hasDistinctAlias ? truncateLabel(node.alias, 13) : node.ip,
-        subtitle: hasDistinctAlias ? `${node.ip}` : `via ${truncateLabel(viaName, 10)}${suffix}`,
+        title: hasDistinctAlias ? truncateLabel(node.alias, 12) : node.ip,
+        subtitle: hasDistinctAlias ? node.ip : `via ${truncateLabel(viaName, 11)}${suffix}`,
         titleMono: !hasDistinctAlias,
       };
     }
 
     return {
-      title: hasDistinctAlias ? truncateLabel(node.alias, 13) : node.ip,
-      subtitle: hasDistinctAlias ? node.ip : "External",
+      title: hasDistinctAlias ? truncateLabel(node.alias, 12) : node.ip,
+      subtitle: hasDistinctAlias ? node.ip : "External host",
       titleMono: !hasDistinctAlias,
     };
   }
 
   return {
-    title: truncateLabel(node.alias || node.ip, 13),
+    title: truncateLabel(node.alias || node.ip, 12),
     subtitle: node.ip,
     titleMono: false,
   };
@@ -1052,6 +1081,20 @@ export function TopologyGraph({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
+  const [containerSize, setContainerSize] = useState({ width: 1120, height: 460 });
+
+  const dragStartRef = useRef<{
+    clientX: number;
+    clientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+  const didDragRef = useRef(false);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const nodes = topology?.nodes ?? [];
+  const edges = topology?.edges ?? [];
 
   useEffect(() => {
     if (!isExpanded) return undefined;
@@ -1064,20 +1107,26 @@ export function TopologyGraph({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isExpanded]);
 
-  const dragStartRef = useRef<{
-    clientX: number;
-    clientY: number;
-    origX: number;
-    origY: number;
-  } | null>(null);
-  const didDragRef = useRef(false);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-
-  const nodes = topology?.nodes ?? [];
-  const edges = topology?.edges ?? [];
+  useEffect(() => {
+    const el = canvasWrapRef.current;
+    if (!el) return undefined;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0) {
+        setContainerSize({
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        });
+      }
+    };
+    update();
+    const observer = new ResizeObserver(() => update());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isExpanded, loading, nodes.length]);
 
   const { placedMap, columnHeaders, subnetFrames, idleSubnets, skeletonLinks, hasRoutedLan } =
-    useMemo(() => computeLayeredLayout(nodes), [nodes]);
+    useMemo(() => computeLayeredLayout(nodes, containerSize.width), [containerSize.width, nodes]);
 
   // Attribute transit bytes to gateway peers and wg0 hub for accurate card badges
   const transitMap = useMemo(() => {
@@ -1130,7 +1179,6 @@ export function TopologyGraph({
       flowCount: number;
       protoBytes: Map<string, number>;
       logicalEdges: TopologyEdge[];
-      isTransit: boolean;
     }
 
     const accMap = new Map<string, HopAcc>();
@@ -1156,7 +1204,6 @@ export function TopologyGraph({
           flowCount: 0,
           protoBytes: new Map<string, number>(),
           logicalEdges: [],
-          isTransit: false,
         };
 
         acc.totalBytes += edge.total_bytes;
@@ -1166,12 +1213,6 @@ export function TopologyGraph({
           acc.rightToLeftBytes += edge.total_bytes;
         }
         acc.flowCount += edge.flow_count;
-        if (left.node.ip !== edge.src_ip && left.node.ip !== edge.dst_ip) {
-          acc.isTransit = true;
-        }
-        if (right.node.ip !== edge.src_ip && right.node.ip !== edge.dst_ip) {
-          acc.isTransit = true;
-        }
         for (const proto of edge.protocols) {
           acc.protoBytes.set(proto, (acc.protoBytes.get(proto) ?? 0) + edge.total_bytes);
         }
@@ -1187,9 +1228,13 @@ export function TopologyGraph({
     );
 
     return accList.map((acc) => {
-      const { d, pillX, pillY } = buildDirectConversationPath(acc.left, acc.right, 0);
+      const { x1, y1, x2, y2, d, pillX, pillY } = buildDirectConversationPath(
+        acc.left,
+        acc.right,
+        0,
+      );
       const edgeLog = Math.log10(Math.max(1, acc.totalBytes) + 1);
-      const strokeWidth = 1.8 + (edgeLog / maxLog) * 2.8;
+      const strokeWidth = 1.8 + (edgeLog / maxLog) * 2.6;
       const protocols = Array.from(acc.protoBytes.entries())
         .sort((a, b) => b[1] - a[1])
         .slice(0, 6)
@@ -1199,6 +1244,10 @@ export function TopologyGraph({
         key: `${acc.left.node.ip}::${acc.right.node.ip}`,
         leftIp: acc.left.node.ip,
         rightIp: acc.right.node.ip,
+        x1,
+        y1,
+        x2,
+        y2,
         d,
         pillX,
         pillY,
@@ -1209,7 +1258,6 @@ export function TopologyGraph({
         strokeWidth,
         protocols,
         logicalEdges,
-        isTransit: acc.isTransit,
       };
     });
   }, [edges, nodes, placedMap]);
@@ -1284,9 +1332,13 @@ export function TopologyGraph({
     return accList.map((acc) => {
       const colSpan = Math.abs(acc.right.colIndex - acc.left.colIndex);
       const slot = colSpan > 1 || colSpan === 0 ? crossColumnSlot++ : 0;
-      const { d, pillX, pillY } = buildDirectConversationPath(acc.left, acc.right, slot);
+      const { x1, y1, x2, y2, d, pillX, pillY } = buildDirectConversationPath(
+        acc.left,
+        acc.right,
+        slot,
+      );
       const edgeLog = Math.log10(Math.max(1, acc.totalBytes) + 1);
-      const strokeWidth = 1.8 + (edgeLog / maxLog) * 2.8;
+      const strokeWidth = 1.8 + (edgeLog / maxLog) * 2.6;
       const protocols = Array.from(acc.protoBytes.entries())
         .sort((a, b) => b[1] - a[1])
         .slice(0, 6)
@@ -1295,6 +1347,10 @@ export function TopologyGraph({
         key: `${acc.left.node.ip}::${acc.right.node.ip}`,
         leftIp: acc.left.node.ip,
         rightIp: acc.right.node.ip,
+        x1,
+        y1,
+        x2,
+        y2,
         d,
         pillX,
         pillY,
@@ -1316,13 +1372,15 @@ export function TopologyGraph({
     [directConversations],
   );
 
+  const svgWidth = Math.max(360, containerSize.width);
+
   const fitTransform = useMemo(() => {
     if (placedList.length === 0) {
       return {
         baseScale: 1,
-        worldCenterX: CENTER_X,
-        worldCenterY: CENTER_Y,
-        dynamicHeight: 420,
+        worldCenterX: 0,
+        worldCenterY: 0,
+        svgHeight: isExpanded ? Math.max(420, containerSize.height) : 380,
       };
     }
 
@@ -1370,22 +1428,34 @@ export function TopologyGraph({
     const padY = 26;
     const contentW = Math.max(1, maxX - minX + padX * 2);
     const contentH = Math.max(1, maxY - minY + padY * 2);
-    const dynamicHeight = Math.max(380, Math.min(680, Math.ceil(contentH)));
 
-    const baseScale = Math.min(1.12, SVG_WIDTH / contentW, dynamicHeight / contentH);
+    const svgHeight = isExpanded
+      ? Math.max(420, containerSize.height)
+      : Math.max(360, Math.min(600, Math.ceil(contentH + 64)));
+
+    // Cap at 1.0 so cards, 1px borders, and typography render crisp at exact 1:1 CSS pixels
+    const baseScale = Math.min(1, svgWidth / contentW, svgHeight / contentH);
     const worldCenterX = (minX + maxX) / 2;
     const worldCenterY = (minY + maxY) / 2;
 
-    return { baseScale, worldCenterX, worldCenterY, dynamicHeight };
+    return { baseScale, worldCenterX, worldCenterY, svgHeight };
   }, [
     columnHeaders,
+    containerSize.height,
     directConversations,
     hopLinks,
     idleSubnets,
+    isExpanded,
     placedList,
     subnetFrames,
+    svgWidth,
     viewMode,
   ]);
+
+  const svgHeight = fitTransform.svgHeight;
+  const canvasCenterX = svgWidth / 2;
+  const canvasCenterY = svgHeight / 2;
+  const effectiveScale = zoom * fitTransform.baseScale;
 
   const activeFocusIp = hoveredNodeIp ?? selectedIp;
   const activeFocusNode = activeFocusIp ? (placedMap.get(activeFocusIp)?.node ?? null) : null;
@@ -1468,10 +1538,6 @@ export function TopologyGraph({
     return set;
   }, [activeSelectedKey, directConversations, hopLinks, viewMode]);
 
-  const effectiveScale = zoom * fitTransform.baseScale;
-  const dynamicHeight = fitTransform.dynamicHeight;
-  const dynamicCenterY = dynamicHeight / 2;
-
   const tooltip = useMemo<ActiveTooltip | null>(() => {
     if (!hoveredLinkKey) return null;
     const list = viewMode === "path" ? hopLinks : directConversations;
@@ -1484,14 +1550,17 @@ export function TopologyGraph({
     const rightLabel = rightNode?.alias || item.rightIp;
 
     const screenX = Math.min(
-      SVG_WIDTH - 24,
-      Math.max(24, CENTER_X + pan.x + (item.pillX - fitTransform.worldCenterX) * effectiveScale),
-    );
-    const screenY = Math.min(
-      dynamicHeight - 24,
+      svgWidth - 24,
       Math.max(
         24,
-        dynamicCenterY + pan.y + (item.pillY - fitTransform.worldCenterY) * effectiveScale,
+        canvasCenterX + pan.x + (item.pillX - fitTransform.worldCenterX) * effectiveScale,
+      ),
+    );
+    const screenY = Math.min(
+      svgHeight - 24,
+      Math.max(
+        24,
+        canvasCenterY + pan.y + (item.pillY - fitTransform.worldCenterY) * effectiveScale,
       ),
     );
 
@@ -1510,9 +1579,9 @@ export function TopologyGraph({
       topFlows: item.logicalEdges.slice(0, 3),
     };
   }, [
+    canvasCenterX,
+    canvasCenterY,
     directConversations,
-    dynamicCenterY,
-    dynamicHeight,
     effectiveScale,
     fitTransform.worldCenterX,
     fitTransform.worldCenterY,
@@ -1521,6 +1590,8 @@ export function TopologyGraph({
     pan.x,
     pan.y,
     placedMap,
+    svgHeight,
+    svgWidth,
     viewMode,
   ]);
 
@@ -1555,7 +1626,6 @@ export function TopologyGraph({
       onSelectEdge(selectedEdgeKey === key ? null : key);
       return;
     }
-    // Multi-conversation transit hop: select the non-hub peer/gateway endpoint so user can inspect all transit flows
     const leftRole = placedMap.get(link.leftIp)?.node.role;
     const focusIp = leftRole === "hub" ? link.rightIp : link.leftIp;
     onSelectEdge(null);
@@ -1575,18 +1645,18 @@ export function TopologyGraph({
       <div
         className={
           isExpanded
-            ? "fixed inset-4 z-50 flex flex-col rounded-xl border border-strong bg-surface p-5 shadow-2xl"
-            : "rounded-xl border border-subtle bg-surface p-5 shadow-xs dark:shadow-none"
+            ? "fixed inset-4 z-50 flex flex-col rounded-xl border border-strong bg-surface p-4 shadow-2xl"
+            : "rounded-xl border border-subtle bg-surface p-4 shadow-xs dark:shadow-none"
         }
       >
         {/* Top Bar */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-primary">Traffic Topology ({range})</h2>
             <p className="mt-0.5 text-[11px] text-secondary">
               {viewMode === "path"
-                ? "Layered forwarding path view (Client → wg0 → Subnet Gateway → LAN). Click any card or link pill to inspect."
-                : "Direct conversation links overlaid on the layered layout. Click any conversation pill to inspect."}
+                ? "Layered forwarding path view (Client → wg0 → Subnet Gateway → LAN)."
+                : "Direct conversation links overlaid on the layered layout."}
             </p>
           </div>
 
@@ -1620,36 +1690,36 @@ export function TopologyGraph({
             </div>
 
             {/* Legend */}
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-secondary">
+            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-secondary">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full border border-sky-500 bg-sky-500/20" />
+                <span className="h-2.5 w-1 rounded-full bg-sky-500" />
                 wg0 Hub
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full border border-emerald-500 bg-emerald-500/20" />
-                Online Peer
+                <span className="h-2.5 w-1 rounded-full bg-emerald-500" />
+                Online
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full border border-strong bg-surface-subtle" />
+                <span className="h-2.5 w-1 rounded-full bg-slate-400 dark:bg-zinc-600" />
                 Offline
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full border border-amber-500 bg-amber-500/20" />
+                <span className="h-2.5 w-1 rounded-full bg-amber-500" />
                 Disabled
               </span>
               {hasRoutedLan && (
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm border border-teal-500 bg-teal-500/20" />
+                  <span className="h-2.5 w-1 rounded-full bg-teal-500" />
                   Routed LAN
                 </span>
               )}
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm border border-indigo-500 bg-indigo-500/20" />
+                <span className="h-2.5 w-1 rounded-full bg-indigo-500" />
                 External
               </span>
               {hasBroadcastVisible && (
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm border border-strong bg-surface-subtle" />
+                  <span className="h-2.5 w-1 rounded-full bg-slate-400 dark:bg-zinc-500" />
                   Broadcast
                 </span>
               )}
@@ -1660,7 +1730,7 @@ export function TopologyGraph({
         {loading && nodes.length === 0 ? (
           <div
             className={`flex items-center justify-center text-xs text-muted ${
-              isExpanded ? "flex-1" : "min-h-[380px]"
+              isExpanded ? "flex-1" : "min-h-[360px]"
             }`}
           >
             Building traffic topology...
@@ -1668,23 +1738,23 @@ export function TopologyGraph({
         ) : nodes.length === 0 ? (
           <div
             className={`flex items-center justify-center rounded-lg border border-dashed border-subtle bg-surface-subtle text-xs text-muted ${
-              isExpanded ? "flex-1" : "min-h-[380px]"
+              isExpanded ? "flex-1" : "min-h-[360px]"
             }`}
           >
             No topology nodes or flow edges observed in this time window.
           </div>
         ) : (
           <div
+            ref={canvasWrapRef}
             className={`relative overflow-hidden rounded-xl border border-subtle bg-surface-subtle ${
               isExpanded ? "min-h-0 flex-1" : ""
             }`}
           >
             <svg
               ref={svgRef}
-              viewBox={`0 0 ${SVG_WIDTH} ${dynamicHeight}`}
-              className={`${
-                isExpanded ? "h-full w-full" : "h-auto max-h-[760px] min-h-[380px] w-full"
-              } select-none ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
+              viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+              style={{ height: isExpanded ? "100%" : `${svgHeight}px` }}
+              className={`block w-full select-none ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
               role="img"
               aria-label="WireGuard traffic topology graph"
               onMouseDown={(e) => {
@@ -1707,8 +1777,8 @@ export function TopologyGraph({
                   didDragRef.current = true;
                 }
                 const rect = svgRef.current?.getBoundingClientRect();
-                const scaleX = rect && rect.width > 0 ? SVG_WIDTH / rect.width : 1;
-                const scaleY = rect && rect.height > 0 ? dynamicHeight / rect.height : 1;
+                const scaleX = rect && rect.width > 0 ? svgWidth / rect.width : 1;
+                const scaleY = rect && rect.height > 0 ? svgHeight / rect.height : 1;
                 setPan({
                   x: start.origX + dx * scaleX,
                   y: start.origY + dy * scaleY,
@@ -1735,7 +1805,7 @@ export function TopologyGraph({
                     cy="12"
                     r="1"
                     fill={palette.dotGrid}
-                    opacity={isDark ? 0.65 : 0.75}
+                    opacity={isDark ? 0.55 : 0.65}
                   />
                 </pattern>
 
@@ -1744,29 +1814,39 @@ export function TopologyGraph({
                   <stop offset="55%" stopColor={palette.glowMid} />
                   <stop offset="100%" stopColor={palette.glowOuter} />
                 </radialGradient>
+
+                <filter id="wgscope-card-shadow" x="-12%" y="-18%" width="124%" height="145%">
+                  <feDropShadow
+                    dx="0"
+                    dy="1"
+                    stdDeviation="2.5"
+                    floodColor="#0f172a"
+                    floodOpacity="0.06"
+                  />
+                </filter>
               </defs>
 
               {/* Static dot-grid + glow canvas backdrop */}
               <rect
                 x={0}
                 y={0}
-                width={SVG_WIDTH}
-                height={dynamicHeight}
+                width={svgWidth}
+                height={svgHeight}
                 fill="url(#wgscope-dot-grid)"
                 onClick={clearSelectionIfNotDragged}
               />
               <rect
                 x={0}
                 y={0}
-                width={SVG_WIDTH}
-                height={dynamicHeight}
+                width={svgWidth}
+                height={svgHeight}
                 fill="url(#wgscope-bg-glow)"
                 onClick={clearSelectionIfNotDragged}
               />
 
               {/* Zoom & Pan Layer */}
               <g
-                transform={`translate(${CENTER_X + pan.x}, ${dynamicCenterY + pan.y}) scale(${effectiveScale}) translate(${-fitTransform.worldCenterX}, ${-fitTransform.worldCenterY})`}
+                transform={`translate(${canvasCenterX + pan.x}, ${canvasCenterY + pan.y}) scale(${effectiveScale}) translate(${-fitTransform.worldCenterX}, ${-fitTransform.worldCenterY})`}
               >
                 {/* Column Headers */}
                 {columnHeaders.map((hdr) => (
@@ -1776,7 +1856,7 @@ export function TopologyGraph({
                     y={hdr.y}
                     textAnchor="middle"
                     fill={palette.colHeader}
-                    className="text-[10.5px] font-semibold tracking-[0.08em]"
+                    className="text-[10px] font-semibold tracking-[0.09em]"
                   >
                     {hdr.label}
                   </text>
@@ -1814,7 +1894,7 @@ export function TopologyGraph({
                   );
                 })}
 
-                {/* Static Structural Skeleton Curves (clarifies WireGuard tunnel & gateway topology) */}
+                {/* Static Structural Skeleton Curves */}
                 {skeletonLinks.map((sk) => {
                   const coveredByActive =
                     viewMode === "path" ? activeHopKeys.has(sk.key) : activeDirectKeys.has(sk.key);
@@ -1831,7 +1911,7 @@ export function TopologyGraph({
                       stroke={sk.isSubnet ? palette.skeletonSubnetStroke : palette.skeletonStroke}
                       strokeWidth={1.15}
                       strokeDasharray="4 5"
-                      opacity={dimmed ? 0.16 : viewMode === "direct" ? 0.28 : 0.55}
+                      opacity={dimmed ? 0.16 : viewMode === "direct" ? 0.28 : 0.6}
                       pointerEvents="none"
                     />
                   );
@@ -1877,7 +1957,7 @@ export function TopologyGraph({
                         fill="none"
                         stroke={baseStroke}
                         strokeWidth={highlighted ? link.strokeWidth + 0.8 : link.strokeWidth}
-                        strokeOpacity={isDimmed ? 0.25 : highlighted ? 0.95 : 0.72}
+                        strokeOpacity={isDimmed ? 0.24 : highlighted ? 0.95 : 0.78}
                         strokeLinecap="round"
                       />
 
@@ -1887,7 +1967,7 @@ export function TopologyGraph({
                           d={link.d}
                           fill="none"
                           stroke={highlighted ? palette.pulseActive : palette.pulseDefault}
-                          strokeWidth={Math.max(1.2, Math.min(2.2, link.strokeWidth * 0.5))}
+                          strokeWidth={Math.max(1.2, Math.min(2.1, link.strokeWidth * 0.48))}
                           strokeDasharray="5 12"
                           strokeLinecap="round"
                           opacity={highlighted ? 0.95 : 0.65}
@@ -1901,6 +1981,14 @@ export function TopologyGraph({
                             repeatCount="indefinite"
                           />
                         </path>
+                      )}
+
+                      {/* Edge Anchor Dots */}
+                      {!isDimmed && (
+                        <>
+                          <circle cx={link.x1} cy={link.y1} r={3} fill={baseStroke} />
+                          <circle cx={link.x2} cy={link.y2} r={3} fill={baseStroke} />
+                        </>
                       )}
 
                       {/* Wide Hit Target */}
@@ -1937,6 +2025,7 @@ export function TopologyGraph({
                           fill={highlighted ? palette.pillActiveFill : palette.pillFill}
                           stroke={highlighted ? palette.pillActiveStroke : palette.pillStroke}
                           strokeWidth={1}
+                          filter={!isDark ? "url(#wgscope-card-shadow)" : undefined}
                         />
                         <text
                           y={3.8}
@@ -1951,7 +2040,7 @@ export function TopologyGraph({
                   );
                 })}
 
-                {/* Idle Advertised Subnet Cards (when no active routed host traffic in window) */}
+                {/* Idle Advertised Subnet Cards */}
                 {idleSubnets.map((idle) => {
                   const isSelected = selectedIp === idle.peerIp;
                   const isHovered = hoveredNodeIp === idle.peerIp;
@@ -1962,7 +2051,7 @@ export function TopologyGraph({
                       key={idle.key}
                       transform={`translate(${idle.x.toFixed(1)}, ${idle.y.toFixed(1)})`}
                       className="cursor-pointer"
-                      opacity={dimmed ? 0.32 : 1}
+                      opacity={dimmed ? 0.3 : 0.9}
                       onMouseDown={(e) => e.stopPropagation()}
                       onMouseEnter={() => setHoveredNodeIp(idle.peerIp)}
                       onMouseLeave={() => setHoveredNodeIp(null)}
@@ -1986,29 +2075,31 @@ export function TopologyGraph({
                               ? palette.cardHoverStroke
                               : palette.idleSubnetStroke
                         }
-                        strokeWidth={isSelected || isHovered ? 1.6 : 1.1}
+                        strokeWidth={isSelected || isHovered ? 1.6 : 1}
                         strokeDasharray="4 3"
                       />
-                      <circle
-                        cx={-idle.w / 2 + 16}
-                        cy={0}
-                        r={4}
-                        fill={palette.routedDot}
-                        opacity={0.85}
+                      <rect
+                        x={-idle.w / 2 + 4}
+                        y={-idle.h / 2 + 10}
+                        width={3}
+                        height={idle.h - 20}
+                        rx={1.5}
+                        fill={isDark ? "#14b8a6" : "#0d9488"}
+                        opacity={0.75}
                       />
                       <text
-                        x={-idle.w / 2 + 28}
-                        y={-3}
+                        x={-idle.w / 2 + 18}
+                        y={-5}
                         fill={palette.subnetFrameText}
-                        className="font-mono text-[11px] font-semibold"
+                        className="font-mono text-[11.5px] font-semibold"
                       >
-                        {truncateLabel(idle.cidr, 15)}
+                        {truncateLabel(idle.cidr, 17)}
                       </text>
                       <text
-                        x={-idle.w / 2 + 28}
-                        y={12}
+                        x={-idle.w / 2 + 18}
+                        y={13}
                         fill={palette.mutedText}
-                        className="text-[9.5px]"
+                        className="text-[10px]"
                       >
                         Advertised · Idle
                       </text>
@@ -2016,12 +2107,16 @@ export function TopologyGraph({
                   );
                 })}
 
-                {/* Node Cards */}
+                {/* Node Cards (Calm Elevated 2-Row Layout) */}
                 {placedList.map((placed) => {
                   const { node, x, y, w, h, transitBytes } = placed;
                   const isSelected = selectedIp === node.ip;
                   const isHovered = hoveredNodeIp === node.ip;
                   const isOnSelectedLink = activeConversationEndpoints.has(node.ip);
+
+                  const effectiveBytes = node.total_bytes + transitBytes;
+                  const hasTraffic = effectiveBytes > 0;
+                  const isPureTransit = node.total_bytes === 0 && transitBytes > 0;
 
                   const isDimmed =
                     (activeFocusIp !== null && !connectedIps.has(node.ip) && !isHovered) ||
@@ -2030,47 +2125,36 @@ export function TopologyGraph({
                       !isOnSelectedLink &&
                       !isHovered);
 
-                  const effectiveBytes = node.total_bytes + transitBytes;
-                  const hasTraffic = effectiveBytes > 0;
-                  const isPureTransit = node.total_bytes === 0 && transitBytes > 0;
-                  const trafficLabel = hasTraffic ? formatBytes(effectiveBytes) : "Idle";
-                  const trafficBadgeW = Math.max(38, trafficLabel.length * 6.6 + 14);
+                  const idleOfflineFade =
+                    activeFocusIp === null &&
+                    activeSelectedKey === null &&
+                    node.role === "peer" &&
+                    !node.online &&
+                    !hasTraffic;
 
+                  const cardOpacity = isDimmed ? 0.28 : idleOfflineFade ? 0.82 : 1;
+
+                  const { accent, roleLabel } = getNodeVisualMeta(node, isDark);
                   const { title, subtitle, titleMono } = getCardLabel(node);
-                  const peerVisual = getPeerStatusVisual(node, isDark);
+                  const trafficLabel = hasTraffic ? formatBytes(effectiveBytes) : "Idle";
+                  const rightMeta = isPureTransit ? "transit" : roleLabel;
 
-                  let cardFill = palette.cardFill;
-                  let cardStroke = palette.cardStroke;
-                  if (node.role === "hub") {
-                    cardFill = palette.hubFill;
-                    cardStroke = palette.hubStroke;
-                  } else if (node.role === "external") {
-                    if (node.is_broadcast) {
-                      cardFill = palette.broadcastFill;
-                      cardStroke = palette.broadcastStroke;
-                    } else if (node.routed_via_ip) {
-                      cardFill = palette.routedFill;
-                      cardStroke = palette.routedStroke;
-                    } else {
-                      cardFill = palette.extFill;
-                      cardStroke = palette.extStroke;
-                    }
-                  } else if (node.enabled && node.online) {
-                    cardStroke = peerVisual.accentStroke;
-                  }
-
+                  const cardFill = node.role === "hub" ? palette.hubFill : palette.cardFill;
+                  let cardStroke = node.role === "hub" ? palette.hubStroke : palette.cardStroke;
                   if (isSelected) {
                     cardStroke = palette.cardSelectedStroke;
                   } else if (isHovered) {
                     cardStroke = palette.cardHoverStroke;
                   }
 
+                  const textStartX = node.role === "hub" ? -w / 2 + 45 : -w / 2 + 28;
+
                   return (
                     <g
                       key={node.ip}
                       transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}
                       className="cursor-pointer"
-                      opacity={isDimmed ? 0.3 : 1}
+                      opacity={cardOpacity}
                       onMouseDown={(e) => e.stopPropagation()}
                       onMouseEnter={() => setHoveredNodeIp(node.ip)}
                       onMouseLeave={() => setHoveredNodeIp(null)}
@@ -2088,122 +2172,104 @@ export function TopologyGraph({
                         rx={10}
                         fill={cardFill}
                         stroke={cardStroke}
-                        strokeWidth={isSelected || isHovered ? 2 : 1.3}
+                        strokeWidth={isSelected || isHovered ? 1.8 : 1}
+                        filter={!isDark ? "url(#wgscope-card-shadow)" : undefined}
                       />
 
-                      {/* Left Role Indicator */}
-                      {node.role === "hub" && (
-                        <g transform={`translate(${-w / 2 + 22}, 0)`}>
+                      {/* Left 3px Vertical Accent Bar */}
+                      <rect
+                        x={-w / 2 + 4}
+                        y={-h / 2 + 10}
+                        width={3}
+                        height={h - 20}
+                        rx={1.5}
+                        fill={accent}
+                      />
+
+                      {/* Row 1 Left: Indicator + Title */}
+                      {node.role === "hub" ? (
+                        <g>
                           <rect
-                            x={-13}
-                            y={-11}
-                            width={26}
-                            height={22}
-                            rx={6}
+                            x={-w / 2 + 14}
+                            y={-17}
+                            width={25}
+                            height={16}
+                            rx={4}
                             fill={palette.hubBadgeFill}
-                            stroke={palette.hubStroke}
-                            strokeWidth={1}
+                            stroke={palette.hubBadgeStroke}
+                            strokeWidth={0.9}
                           />
                           <text
-                            y={3.5}
+                            x={-w / 2 + 26.5}
+                            y={-5.5}
                             textAnchor="middle"
                             fill={palette.hubBadgeText}
-                            className="font-mono text-[9.5px] font-bold"
+                            className="font-mono text-[9px] font-bold"
                           >
                             wg0
                           </text>
                         </g>
-                      )}
-
-                      {node.role === "peer" && (
-                        <g transform={`translate(${-w / 2 + 16}, 0)`}>
-                          <circle r={8} fill={peerVisual.ring} />
-                          <circle r={4} fill={peerVisual.dot} />
-                        </g>
-                      )}
-
-                      {node.role === "external" && (
-                        <g transform={`translate(${-w / 2 + 16}, 0)`}>
-                          <rect
-                            x={-6.5}
-                            y={-6.5}
-                            width={13}
-                            height={13}
-                            rx={3.5}
-                            fill="none"
-                            stroke={
-                              node.is_broadcast
-                                ? palette.broadcastStroke
-                                : node.routed_via_ip
-                                  ? palette.routedStroke
-                                  : palette.extStroke
-                            }
-                            strokeWidth={1.5}
-                          />
-                          <circle
-                            r={2.8}
-                            fill={
-                              node.is_broadcast
-                                ? palette.broadcastDot
-                                : node.routed_via_ip
-                                  ? palette.routedDot
-                                  : palette.extDot
-                            }
-                          />
-                        </g>
-                      )}
-
-                      {/* Title & Subtitle */}
-                      <g
-                        transform={`translate(${node.role === "hub" ? -w / 2 + 40 : -w / 2 + 30}, 0)`}
-                      >
-                        <text
-                          y={-4.5}
-                          fill={palette.titleText}
-                          className={
-                            titleMono
-                              ? "font-mono text-[11.5px] font-semibold"
-                              : "text-[12px] font-semibold"
-                          }
-                        >
-                          {title}
-                        </text>
-                        <text y={12} fill={palette.subtitleText} className="font-mono text-[10px]">
-                          {subtitle}
-                        </text>
-                      </g>
-
-                      {/* Right-aligned Traffic Badge */}
-                      <g transform={`translate(${w / 2 - 8}, 0)`}>
+                      ) : node.role === "peer" ? (
+                        <circle cx={-w / 2 + 18} cy={-9} r={3.5} fill={accent} />
+                      ) : (
                         <rect
-                          x={-trafficBadgeW}
-                          y={-10}
-                          width={trafficBadgeW}
-                          height={20}
-                          rx={6}
-                          fill={hasTraffic ? palette.badgeActiveFill : palette.badgeFill}
+                          x={-w / 2 + 14.5}
+                          y={-12.5}
+                          width={7}
+                          height={7}
+                          rx={1.5}
+                          fill={accent}
                         />
-                        <text
-                          x={-trafficBadgeW / 2}
-                          y={3.2}
-                          textAnchor="middle"
-                          fill={hasTraffic ? palette.badgeActiveText : palette.mutedText}
-                          className="font-mono text-[9.5px] font-semibold"
-                        >
-                          {trafficLabel}
-                        </text>
-                        {isPureTransit && (
-                          <text
-                            x={-trafficBadgeW / 2}
-                            y={16.5}
-                            textAnchor="middle"
-                            fill={palette.mutedText}
-                            className="text-[7.5px] font-medium"
-                          >
-                            transit
-                          </text>
-                        )}
-                      </g>
+                      )}
+
+                      <text
+                        x={textStartX}
+                        y={-5}
+                        fill={palette.titleText}
+                        className={
+                          titleMono
+                            ? "font-mono text-[11.5px] font-semibold"
+                            : "text-[12px] font-semibold"
+                        }
+                      >
+                        {title}
+                      </text>
+
+                      {/* Row 1 Right: Traffic Value */}
+                      <text
+                        x={w / 2 - 12}
+                        y={-5}
+                        textAnchor="end"
+                        fill={hasTraffic ? palette.trafficActiveText : palette.mutedText}
+                        className={
+                          hasTraffic
+                            ? "font-mono text-[11px] font-semibold"
+                            : "text-[10px] font-medium"
+                        }
+                      >
+                        {trafficLabel}
+                      </text>
+
+                      {/* Row 2 Left: IP / Gateway Subtitle */}
+                      <text
+                        x={textStartX}
+                        y={13}
+                        fill={palette.subtitleText}
+                        className="font-mono text-[10.5px]"
+                      >
+                        {truncateLabel(subtitle, 19)}
+                      </text>
+
+                      {/* Row 2 Right: Subtle Role / Transit Micro-label */}
+                      <text
+                        x={w / 2 - 12}
+                        y={13}
+                        textAnchor="end"
+                        fill={isPureTransit ? palette.transitText : palette.mutedText}
+                        className="text-[9.5px] font-medium"
+                      >
+                        {rightMeta}
+                      </text>
                     </g>
                   );
                 })}
@@ -2267,20 +2333,20 @@ export function TopologyGraph({
                 className="pointer-events-none absolute z-20 w-72 rounded-lg border border-strong bg-surface/95 p-3 text-[11px] shadow-2xl backdrop-blur"
                 style={{
                   left:
-                    tooltip.x > SVG_WIDTH * 0.6
+                    tooltip.x > svgWidth * 0.6
                       ? undefined
-                      : `${Math.max(2, (tooltip.x / SVG_WIDTH) * 100)}%`,
+                      : `${Math.max(2, (tooltip.x / svgWidth) * 100)}%`,
                   right:
-                    tooltip.x > SVG_WIDTH * 0.6
-                      ? `${Math.max(2, ((SVG_WIDTH - tooltip.x) / SVG_WIDTH) * 100)}%`
+                    tooltip.x > svgWidth * 0.6
+                      ? `${Math.max(2, ((svgWidth - tooltip.x) / svgWidth) * 100)}%`
                       : undefined,
                   top:
-                    tooltip.y > dynamicHeight * 0.62
+                    tooltip.y > svgHeight * 0.62
                       ? undefined
-                      : `${Math.max(4, (tooltip.y / dynamicHeight) * 100)}%`,
+                      : `${Math.max(4, (tooltip.y / svgHeight) * 100)}%`,
                   bottom:
-                    tooltip.y > dynamicHeight * 0.62
-                      ? `${Math.max(4, ((dynamicHeight - tooltip.y) / dynamicHeight) * 100)}%`
+                    tooltip.y > svgHeight * 0.62
+                      ? `${Math.max(4, ((svgHeight - tooltip.y) / svgHeight) * 100)}%`
                       : undefined,
                 }}
               >

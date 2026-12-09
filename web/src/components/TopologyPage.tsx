@@ -407,20 +407,20 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
         </div>
       </div>
 
-      {/* Collector Status Strip */}
+      {/* Collector Metadata Strip (inline, no heavy card frame) */}
       {status && modeStyle && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-subtle bg-surface px-4 py-2.5 shadow-xs dark:shadow-none">
-            <div className="flex flex-wrap items-center gap-2.5">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 px-1 py-0.5">
+            <div className="flex flex-wrap items-center gap-2">
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs font-medium ${modeStyle.classes}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${modeStyle.classes}`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${modeStyle.dot}`} />
                 collector:{modeStyle.label}
               </span>
 
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
                   status.attached
                     ? "border-subtle bg-surface-subtle text-secondary"
                     : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300"
@@ -438,19 +438,19 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
                   : `Detached (${status.interface})`}
               </span>
 
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 font-mono text-xs text-secondary">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-surface-subtle px-2.5 py-0.5 font-mono text-[11px] text-secondary">
                 <Layers className="h-3 w-3 text-muted" />
                 {status.active_map_entries} active map{" "}
                 {status.active_map_entries === 1 ? "entry" : "entries"}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted">
+            <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px] text-muted">
               <span className="inline-flex items-center gap-1">
                 <Clock className="h-3 w-3" />
                 {status.retention_days}d retention
               </span>
-              <span>|</span>
+              <span>·</span>
               <span>{status.flush_interval_secs}s flush</span>
             </div>
           </div>
@@ -478,7 +478,7 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
 
       {/* Summary KPI Row */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-subtle bg-surface p-3 shadow-xs dark:shadow-none">
+        <div className="rounded-xl border border-subtle bg-surface p-3.5 shadow-xs dark:shadow-none">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-secondary">Total Nodes</span>
             <Network className="h-4 w-4 text-muted" />
@@ -489,7 +489,7 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
           </div>
         </div>
 
-        <div className="rounded-xl border border-subtle bg-surface p-3 shadow-xs dark:shadow-none">
+        <div className="rounded-xl border border-subtle bg-surface p-3.5 shadow-xs dark:shadow-none">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-secondary">Online Peers</span>
             <Users className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
@@ -501,7 +501,7 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
           <div className="mt-0.5 text-[11px] text-muted">Active WireGuard peers</div>
         </div>
 
-        <div className="rounded-xl border border-subtle bg-surface p-3 shadow-xs dark:shadow-none">
+        <div className="rounded-xl border border-subtle bg-surface p-3.5 shadow-xs dark:shadow-none">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-secondary">Active Links</span>
             <Share2 className="h-4 w-4 text-muted" />
@@ -513,7 +513,7 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
           </div>
         </div>
 
-        <div className="rounded-xl border border-subtle bg-surface p-3 shadow-xs dark:shadow-none">
+        <div className="rounded-xl border border-subtle bg-surface p-3.5 shadow-xs dark:shadow-none">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-secondary">Observed Traffic</span>
             <ArrowDownUp className="h-4 w-4 text-muted" />
@@ -530,20 +530,28 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
         </div>
       </div>
 
-      {/* Main Workspace: Full-Width Hero Canvas + Contextual Floating Inspector Drawer */}
-      <div className="relative space-y-4 lg:space-y-0">
-        <TopologyGraph
-          topology={visibleTopology}
-          range={range}
-          loading={loading}
-          selectedIp={selectedIp}
-          selectedEdgeKey={selectedEdgeKey}
-          onSelectIp={setSelectedIp}
-          onSelectEdge={setSelectedEdgeKey}
-        />
+      {/* Main Workspace: Full-Width Canvas by default; Non-Overlapping Docked Inspector on select */}
+      <div
+        className={
+          selectedNode || selectedEdge
+            ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]"
+            : ""
+        }
+      >
+        <div className="min-w-0">
+          <TopologyGraph
+            topology={visibleTopology}
+            range={range}
+            loading={loading}
+            selectedIp={selectedIp}
+            selectedEdgeKey={selectedEdgeKey}
+            onSelectIp={setSelectedIp}
+            onSelectEdge={setSelectedEdgeKey}
+          />
+        </div>
 
         {(selectedNode || selectedEdge) && (
-          <aside className="flex flex-col rounded-xl border border-strong bg-surface/95 p-5 shadow-xl backdrop-blur lg:absolute lg:top-16 lg:right-4 lg:bottom-4 lg:z-30 lg:w-[350px] lg:overflow-y-auto lg:shadow-2xl">
+          <aside className="flex flex-col rounded-xl border border-subtle bg-surface p-5 shadow-xs dark:shadow-none">
             {selectedNode ? (
               <NodeInspector
                 node={selectedNode}
