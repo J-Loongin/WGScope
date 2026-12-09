@@ -280,8 +280,8 @@ function MainApp() {
       {/* Main Content */}
       <main className="min-w-0 flex-1 lg:h-full lg:overflow-y-auto">
         <div
-          className={`mx-auto px-4 py-6 sm:px-6 lg:px-8 lg:py-8 ${
-            activeTab === "topology" ? "max-w-[1440px]" : "max-w-6xl"
+          className={`mx-auto px-4 sm:px-6 lg:px-8 ${
+            activeTab === "topology" ? "max-w-[1680px] py-5 lg:py-6" : "max-w-6xl py-6 lg:py-8"
           }`}
         >
           {activeTab === "overview" && (

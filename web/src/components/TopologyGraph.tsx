@@ -1,5 +1,5 @@
-import { Maximize2, Route, Share2, ZoomIn, ZoomOut } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { Expand, Minimize2, RotateCcw, Route, Share2, ZoomIn, ZoomOut } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FlowRange, FlowTopologyResponse, TopologyEdge, TopologyNode } from "../api/types.ts";
 import { useTheme } from "../hooks/useTheme.tsx";
 import { formatBytes } from "../utils/format.ts";
@@ -264,17 +264,17 @@ const LIGHT_PALETTE: GraphPalette = {
   mutedText: "#64748b",
 };
 
-const SVG_WIDTH = 960;
+const SVG_WIDTH = 1120;
 const SVG_HEIGHT = 520;
 const CENTER_X = SVG_WIDTH / 2;
 const CENTER_Y = SVG_HEIGHT / 2;
-const NODE_W = 200;
-const NODE_H = 54;
-const HUB_W = 196;
-const HUB_H = 64;
-const COL_GAP = 104;
+const NODE_W = 196;
+const NODE_H = 56;
+const HUB_W = 192;
+const HUB_H = 66;
+const COL_GAP = 86;
 const ROW_GAP = 16;
-const BLOCK_GAP = 32;
+const BLOCK_GAP = 28;
 const MIN_ZOOM = 0.6;
 const MAX_ZOOM = 2.0;
 
@@ -1046,11 +1046,23 @@ export function TopologyGraph({
   const palette = isDark ? DARK_PALETTE : LIGHT_PALETTE;
 
   const [viewMode, setViewMode] = useState<TopologyViewMode>("path");
+  const [isExpanded, setIsExpanded] = useState(false);
   const [hoveredLinkKey, setHoveredLinkKey] = useState<string | null>(null);
   const [hoveredNodeIp, setHoveredNodeIp] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    if (!isExpanded) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsExpanded(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isExpanded]);
 
   const dragStartRef = useRef<{
     clientX: number;
@@ -1306,7 +1318,12 @@ export function TopologyGraph({
 
   const fitTransform = useMemo(() => {
     if (placedList.length === 0) {
-      return { baseScale: 1, worldCenterX: CENTER_X, worldCenterY: CENTER_Y };
+      return {
+        baseScale: 1,
+        worldCenterX: CENTER_X,
+        worldCenterY: CENTER_Y,
+        dynamicHeight: 420,
+      };
     }
 
     let minX = Infinity;
@@ -1324,7 +1341,7 @@ export function TopologyGraph({
     for (const hdr of columnHeaders) {
       minX = Math.min(minX, hdr.x - NODE_W / 2);
       maxX = Math.max(maxX, hdr.x + NODE_W / 2);
-      minY = Math.min(minY, hdr.y - 12);
+      minY = Math.min(minY, hdr.y - 14);
     }
 
     for (const f of subnetFrames) {
@@ -1343,22 +1360,23 @@ export function TopologyGraph({
 
     const activePills = viewMode === "path" ? hopLinks : directConversations;
     for (const link of activePills) {
-      minX = Math.min(minX, link.pillX - 42);
-      maxX = Math.max(maxX, link.pillX + 42);
-      minY = Math.min(minY, link.pillY - 34);
-      maxY = Math.max(maxY, link.pillY + 34);
+      minX = Math.min(minX, link.pillX - 46);
+      maxX = Math.max(maxX, link.pillX + 46);
+      minY = Math.min(minY, link.pillY - 30);
+      maxY = Math.max(maxY, link.pillY + 30);
     }
 
-    const padX = 36;
-    const padY = 28;
+    const padX = 28;
+    const padY = 26;
     const contentW = Math.max(1, maxX - minX + padX * 2);
     const contentH = Math.max(1, maxY - minY + padY * 2);
+    const dynamicHeight = Math.max(380, Math.min(680, Math.ceil(contentH)));
 
-    const baseScale = Math.min(1.06, SVG_WIDTH / contentW, SVG_HEIGHT / contentH);
+    const baseScale = Math.min(1.12, SVG_WIDTH / contentW, dynamicHeight / contentH);
     const worldCenterX = (minX + maxX) / 2;
     const worldCenterY = (minY + maxY) / 2;
 
-    return { baseScale, worldCenterX, worldCenterY };
+    return { baseScale, worldCenterX, worldCenterY, dynamicHeight };
   }, [
     columnHeaders,
     directConversations,
@@ -1451,6 +1469,8 @@ export function TopologyGraph({
   }, [activeSelectedKey, directConversations, hopLinks, viewMode]);
 
   const effectiveScale = zoom * fitTransform.baseScale;
+  const dynamicHeight = fitTransform.dynamicHeight;
+  const dynamicCenterY = dynamicHeight / 2;
 
   const tooltip = useMemo<ActiveTooltip | null>(() => {
     if (!hoveredLinkKey) return null;
@@ -1468,8 +1488,11 @@ export function TopologyGraph({
       Math.max(24, CENTER_X + pan.x + (item.pillX - fitTransform.worldCenterX) * effectiveScale),
     );
     const screenY = Math.min(
-      SVG_HEIGHT - 24,
-      Math.max(24, CENTER_Y + pan.y + (item.pillY - fitTransform.worldCenterY) * effectiveScale),
+      dynamicHeight - 24,
+      Math.max(
+        24,
+        dynamicCenterY + pan.y + (item.pillY - fitTransform.worldCenterY) * effectiveScale,
+      ),
     );
 
     return {
@@ -1488,6 +1511,8 @@ export function TopologyGraph({
     };
   }, [
     directConversations,
+    dynamicCenterY,
+    dynamicHeight,
     effectiveScale,
     fitTransform.worldCenterX,
     fitTransform.worldCenterY,
@@ -1540,750 +1565,795 @@ export function TopologyGraph({
   const activeLinks = viewMode === "path" ? hopLinks : directConversations;
 
   return (
-    <div className="rounded-xl border border-subtle bg-surface p-5 shadow-xs dark:shadow-none">
-      {/* Top Bar */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold text-primary">Traffic Topology ({range})</h2>
-          <p className="mt-0.5 text-[11px] text-secondary">
-            {viewMode === "path"
-              ? "Layered forwarding path view (Client → wg0 → Subnet Gateway → LAN). Click any card or link pill to inspect."
-              : "Direct conversation links overlaid on the layered layout. Click any conversation pill to inspect."}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Path / Direct Segmented Toggle */}
-          <div className="flex items-center gap-0.5 rounded-lg border border-subtle bg-surface-subtle p-1">
-            <button
-              type="button"
-              onClick={() => setViewMode("path")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                viewMode === "path"
-                  ? "bg-surface text-primary shadow-xs ring-1 ring-subtle"
-                  : "text-muted hover:text-primary"
-              }`}
-            >
-              <Route className="h-3 w-3" />
-              Path
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("direct")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                viewMode === "direct"
-                  ? "bg-surface text-primary shadow-xs ring-1 ring-subtle"
-                  : "text-muted hover:text-primary"
-              }`}
-            >
-              <Share2 className="h-3 w-3" />
-              Direct
-            </button>
+    <>
+      {isExpanded && (
+        <div
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
+          onClick={() => setIsExpanded(false)}
+        />
+      )}
+      <div
+        className={
+          isExpanded
+            ? "fixed inset-4 z-50 flex flex-col rounded-xl border border-strong bg-surface p-5 shadow-2xl"
+            : "rounded-xl border border-subtle bg-surface p-5 shadow-xs dark:shadow-none"
+        }
+      >
+        {/* Top Bar */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-primary">Traffic Topology ({range})</h2>
+            <p className="mt-0.5 text-[11px] text-secondary">
+              {viewMode === "path"
+                ? "Layered forwarding path view (Client → wg0 → Subnet Gateway → LAN). Click any card or link pill to inspect."
+                : "Direct conversation links overlaid on the layered layout. Click any conversation pill to inspect."}
+            </p>
           </div>
 
-          {/* Legend */}
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-secondary">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full border border-sky-500 bg-sky-500/20" />
-              wg0 Hub
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full border border-emerald-500 bg-emerald-500/20" />
-              Online Peer
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full border border-strong bg-surface-subtle" />
-              Offline
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full border border-amber-500 bg-amber-500/20" />
-              Disabled
-            </span>
-            {hasRoutedLan && (
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Path / Direct Segmented Toggle */}
+            <div className="flex items-center gap-0.5 rounded-lg border border-subtle bg-surface-subtle p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode("path")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                  viewMode === "path"
+                    ? "bg-surface text-primary shadow-xs ring-1 ring-subtle"
+                    : "text-muted hover:text-primary"
+                }`}
+              >
+                <Route className="h-3 w-3" />
+                Path
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("direct")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                  viewMode === "direct"
+                    ? "bg-surface text-primary shadow-xs ring-1 ring-subtle"
+                    : "text-muted hover:text-primary"
+                }`}
+              >
+                <Share2 className="h-3 w-3" />
+                Direct
+              </button>
+            </div>
+
+            {/* Legend */}
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-secondary">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm border border-teal-500 bg-teal-500/20" />
-                Routed LAN
+                <span className="h-2.5 w-2.5 rounded-full border border-sky-500 bg-sky-500/20" />
+                wg0 Hub
               </span>
-            )}
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm border border-indigo-500 bg-indigo-500/20" />
-              External
-            </span>
-            {hasBroadcastVisible && (
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm border border-strong bg-surface-subtle" />
-                Broadcast
+                <span className="h-2.5 w-2.5 rounded-full border border-emerald-500 bg-emerald-500/20" />
+                Online Peer
               </span>
-            )}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full border border-strong bg-surface-subtle" />
+                Offline
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full border border-amber-500 bg-amber-500/20" />
+                Disabled
+              </span>
+              {hasRoutedLan && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm border border-teal-500 bg-teal-500/20" />
+                  Routed LAN
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm border border-indigo-500 bg-indigo-500/20" />
+                External
+              </span>
+              {hasBroadcastVisible && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm border border-strong bg-surface-subtle" />
+                  Broadcast
+                </span>
+              )}
+            </div>
           </div>
         </div>
-      </div>
 
-      {loading && nodes.length === 0 ? (
-        <div className="flex min-h-[420px] items-center justify-center text-xs text-muted">
-          Building traffic topology...
-        </div>
-      ) : nodes.length === 0 ? (
-        <div className="flex min-h-[420px] items-center justify-center rounded-lg border border-dashed border-subtle bg-surface-subtle text-xs text-muted">
-          No topology nodes or flow edges observed in this time window.
-        </div>
-      ) : (
-        <div className="relative overflow-hidden rounded-xl border border-subtle bg-surface-subtle">
-          <svg
-            ref={svgRef}
-            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            className={`h-auto max-h-[620px] min-h-[420px] w-full select-none ${
-              dragging ? "cursor-grabbing" : "cursor-grab"
+        {loading && nodes.length === 0 ? (
+          <div
+            className={`flex items-center justify-center text-xs text-muted ${
+              isExpanded ? "flex-1" : "min-h-[380px]"
             }`}
-            role="img"
-            aria-label="WireGuard traffic topology graph"
-            onMouseDown={(e) => {
-              if (e.button !== 0) return;
-              didDragRef.current = false;
-              dragStartRef.current = {
-                clientX: e.clientX,
-                clientY: e.clientY,
-                origX: pan.x,
-                origY: pan.y,
-              };
-              setDragging(true);
-            }}
-            onMouseMove={(e) => {
-              const start = dragStartRef.current;
-              if (!start) return;
-              const dx = e.clientX - start.clientX;
-              const dy = e.clientY - start.clientY;
-              if (Math.hypot(dx, dy) > 4) {
-                didDragRef.current = true;
-              }
-              const rect = svgRef.current?.getBoundingClientRect();
-              const scaleX = rect && rect.width > 0 ? SVG_WIDTH / rect.width : 1;
-              const scaleY = rect && rect.height > 0 ? SVG_HEIGHT / rect.height : 1;
-              setPan({
-                x: start.origX + dx * scaleX,
-                y: start.origY + dy * scaleY,
-              });
-            }}
-            onMouseUp={() => {
-              dragStartRef.current = null;
-              setDragging(false);
-            }}
-            onMouseLeave={() => {
-              dragStartRef.current = null;
-              setDragging(false);
-            }}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) {
-                clearSelectionIfNotDragged();
-              }
-            }}
           >
-            <defs>
-              <pattern id="wgscope-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-                <circle
-                  cx="12"
-                  cy="12"
-                  r="1"
-                  fill={palette.dotGrid}
-                  opacity={isDark ? 0.65 : 0.75}
-                />
-              </pattern>
-
-              <radialGradient id="wgscope-bg-glow" cx="50%" cy="50%" r="55%">
-                <stop offset="0%" stopColor={palette.glowInner} />
-                <stop offset="55%" stopColor={palette.glowMid} />
-                <stop offset="100%" stopColor={palette.glowOuter} />
-              </radialGradient>
-            </defs>
-
-            {/* Static dot-grid + glow canvas backdrop */}
-            <rect
-              x={0}
-              y={0}
-              width={SVG_WIDTH}
-              height={SVG_HEIGHT}
-              fill="url(#wgscope-dot-grid)"
-              onClick={clearSelectionIfNotDragged}
-            />
-            <rect
-              x={0}
-              y={0}
-              width={SVG_WIDTH}
-              height={SVG_HEIGHT}
-              fill="url(#wgscope-bg-glow)"
-              onClick={clearSelectionIfNotDragged}
-            />
-
-            {/* Zoom & Pan Layer */}
-            <g
-              transform={`translate(${CENTER_X + pan.x}, ${CENTER_Y + pan.y}) scale(${effectiveScale}) translate(${-fitTransform.worldCenterX}, ${-fitTransform.worldCenterY})`}
+            Building traffic topology...
+          </div>
+        ) : nodes.length === 0 ? (
+          <div
+            className={`flex items-center justify-center rounded-lg border border-dashed border-subtle bg-surface-subtle text-xs text-muted ${
+              isExpanded ? "flex-1" : "min-h-[380px]"
+            }`}
+          >
+            No topology nodes or flow edges observed in this time window.
+          </div>
+        ) : (
+          <div
+            className={`relative overflow-hidden rounded-xl border border-subtle bg-surface-subtle ${
+              isExpanded ? "min-h-0 flex-1" : ""
+            }`}
+          >
+            <svg
+              ref={svgRef}
+              viewBox={`0 0 ${SVG_WIDTH} ${dynamicHeight}`}
+              className={`${
+                isExpanded ? "h-full w-full" : "h-auto max-h-[760px] min-h-[380px] w-full"
+              } select-none ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
+              role="img"
+              aria-label="WireGuard traffic topology graph"
+              onMouseDown={(e) => {
+                if (e.button !== 0) return;
+                didDragRef.current = false;
+                dragStartRef.current = {
+                  clientX: e.clientX,
+                  clientY: e.clientY,
+                  origX: pan.x,
+                  origY: pan.y,
+                };
+                setDragging(true);
+              }}
+              onMouseMove={(e) => {
+                const start = dragStartRef.current;
+                if (!start) return;
+                const dx = e.clientX - start.clientX;
+                const dy = e.clientY - start.clientY;
+                if (Math.hypot(dx, dy) > 4) {
+                  didDragRef.current = true;
+                }
+                const rect = svgRef.current?.getBoundingClientRect();
+                const scaleX = rect && rect.width > 0 ? SVG_WIDTH / rect.width : 1;
+                const scaleY = rect && rect.height > 0 ? dynamicHeight / rect.height : 1;
+                setPan({
+                  x: start.origX + dx * scaleX,
+                  y: start.origY + dy * scaleY,
+                });
+              }}
+              onMouseUp={() => {
+                dragStartRef.current = null;
+                setDragging(false);
+              }}
+              onMouseLeave={() => {
+                dragStartRef.current = null;
+                setDragging(false);
+              }}
+              onClick={(e) => {
+                if (e.target === e.currentTarget) {
+                  clearSelectionIfNotDragged();
+                }
+              }}
             >
-              {/* Column Headers */}
-              {columnHeaders.map((hdr) => (
-                <text
-                  key={hdr.key}
-                  x={hdr.x}
-                  y={hdr.y}
-                  textAnchor="middle"
-                  fill={palette.colHeader}
-                  className="text-[10px] font-semibold tracking-[0.08em]"
-                >
-                  {hdr.label}
-                </text>
-              ))}
-
-              {/* Multi-host Subnet Group Frames */}
-              {subnetFrames.map((frame) => {
-                const isFocus =
-                  activeFocusIp === frame.peerIp || activeFocusNode?.routed_via_ip === frame.peerIp;
-                const dimmed =
-                  activeFocusIp !== null && !isFocus && !connectedIps.has(frame.peerIp);
-                return (
-                  <g key={frame.key} opacity={dimmed ? 0.35 : 1}>
-                    <rect
-                      x={frame.x}
-                      y={frame.y}
-                      width={frame.w}
-                      height={frame.h}
-                      rx={12}
-                      fill={palette.subnetFrameFill}
-                      stroke={isFocus ? palette.cardSelectedStroke : palette.subnetFrameStroke}
-                      strokeWidth={isFocus ? 1.4 : 1}
-                      strokeDasharray="4 4"
-                    />
-                    <text
-                      x={frame.x + 12}
-                      y={frame.y + 15}
-                      fill={palette.subnetFrameText}
-                      className="font-mono text-[10px] font-semibold"
-                    >
-                      {frame.cidr}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Static Structural Skeleton Curves (clarifies WireGuard tunnel & gateway topology) */}
-              {skeletonLinks.map((sk) => {
-                const coveredByActive =
-                  viewMode === "path" ? activeHopKeys.has(sk.key) : activeDirectKeys.has(sk.key);
-                if (coveredByActive && viewMode === "path") return null;
-                const dimmed =
-                  activeFocusIp !== null &&
-                  sk.peerIp !== activeFocusIp &&
-                  !connectedIps.has(sk.peerIp);
-                return (
-                  <path
-                    key={`sk::${sk.key}`}
-                    d={sk.d}
-                    fill="none"
-                    stroke={sk.isSubnet ? palette.skeletonSubnetStroke : palette.skeletonStroke}
-                    strokeWidth={1.15}
-                    strokeDasharray="4 5"
-                    opacity={dimmed ? 0.16 : viewMode === "direct" ? 0.28 : 0.55}
-                    pointerEvents="none"
+              <defs>
+                <pattern id="wgscope-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="1"
+                    fill={palette.dotGrid}
+                    opacity={isDark ? 0.65 : 0.75}
                   />
-                );
-              })}
+                </pattern>
 
-              {/* Active Traffic Curves (Path Hops or Direct Conversations) */}
-              {activeLinks.map((link) => {
-                const isHovered = hoveredLinkKey === link.key;
-                const isSelected = selectedLogicalLinkKey === link.key;
-                const isConnectedToFocus =
-                  activeFocusIp !== null &&
-                  (link.leftIp === activeFocusIp ||
-                    link.rightIp === activeFocusIp ||
-                    link.logicalEdges.some(isLogicalEdgeInFocus));
+                <radialGradient id="wgscope-bg-glow" cx="50%" cy="50%" r="55%">
+                  <stop offset="0%" stopColor={palette.glowInner} />
+                  <stop offset="55%" stopColor={palette.glowMid} />
+                  <stop offset="100%" stopColor={palette.glowOuter} />
+                </radialGradient>
+              </defs>
 
-                const isDimmed =
-                  hoveredLinkKey !== null
-                    ? !isHovered
-                    : activeFocusIp !== null
-                      ? !isConnectedToFocus
-                      : selectedLogicalLinkKey !== null
-                        ? !isSelected
-                        : false;
+              {/* Static dot-grid + glow canvas backdrop */}
+              <rect
+                x={0}
+                y={0}
+                width={SVG_WIDTH}
+                height={dynamicHeight}
+                fill="url(#wgscope-dot-grid)"
+                onClick={clearSelectionIfNotDragged}
+              />
+              <rect
+                x={0}
+                y={0}
+                width={SVG_WIDTH}
+                height={dynamicHeight}
+                fill="url(#wgscope-bg-glow)"
+                onClick={clearSelectionIfNotDragged}
+              />
 
-                const highlighted = isHovered || isSelected || isConnectedToFocus;
-                const baseStroke = highlighted
-                  ? palette.edgeActive
-                  : isDimmed
-                    ? palette.edgeDim
-                    : palette.edgeDefault;
-
-                const pillLabel = formatBytes(link.totalBytes);
-                const pillWidth = Math.max(52, pillLabel.length * 6.5 + 16);
-
-                return (
-                  <g
-                    key={link.key}
-                    onMouseEnter={() => setHoveredLinkKey(link.key)}
-                    onMouseLeave={() => setHoveredLinkKey(null)}
+              {/* Zoom & Pan Layer */}
+              <g
+                transform={`translate(${CENTER_X + pan.x}, ${dynamicCenterY + pan.y}) scale(${effectiveScale}) translate(${-fitTransform.worldCenterX}, ${-fitTransform.worldCenterY})`}
+              >
+                {/* Column Headers */}
+                {columnHeaders.map((hdr) => (
+                  <text
+                    key={hdr.key}
+                    x={hdr.x}
+                    y={hdr.y}
+                    textAnchor="middle"
+                    fill={palette.colHeader}
+                    className="text-[10.5px] font-semibold tracking-[0.08em]"
                   >
-                    <path
-                      d={link.d}
-                      fill="none"
-                      stroke={baseStroke}
-                      strokeWidth={highlighted ? link.strokeWidth + 0.8 : link.strokeWidth}
-                      strokeOpacity={isDimmed ? 0.25 : highlighted ? 0.95 : 0.72}
-                      strokeLinecap="round"
-                    />
+                    {hdr.label}
+                  </text>
+                ))}
 
-                    {/* Subtle Animated Flow Dash */}
-                    {link.totalBytes > 0 && !isDimmed && (
+                {/* Multi-host Subnet Group Frames */}
+                {subnetFrames.map((frame) => {
+                  const isFocus =
+                    activeFocusIp === frame.peerIp ||
+                    activeFocusNode?.routed_via_ip === frame.peerIp;
+                  const dimmed =
+                    activeFocusIp !== null && !isFocus && !connectedIps.has(frame.peerIp);
+                  return (
+                    <g key={frame.key} opacity={dimmed ? 0.35 : 1}>
+                      <rect
+                        x={frame.x}
+                        y={frame.y}
+                        width={frame.w}
+                        height={frame.h}
+                        rx={12}
+                        fill={palette.subnetFrameFill}
+                        stroke={isFocus ? palette.cardSelectedStroke : palette.subnetFrameStroke}
+                        strokeWidth={isFocus ? 1.4 : 1}
+                        strokeDasharray="4 4"
+                      />
+                      <text
+                        x={frame.x + 12}
+                        y={frame.y + 15}
+                        fill={palette.subnetFrameText}
+                        className="font-mono text-[10px] font-semibold"
+                      >
+                        {frame.cidr}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Static Structural Skeleton Curves (clarifies WireGuard tunnel & gateway topology) */}
+                {skeletonLinks.map((sk) => {
+                  const coveredByActive =
+                    viewMode === "path" ? activeHopKeys.has(sk.key) : activeDirectKeys.has(sk.key);
+                  if (coveredByActive && viewMode === "path") return null;
+                  const dimmed =
+                    activeFocusIp !== null &&
+                    sk.peerIp !== activeFocusIp &&
+                    !connectedIps.has(sk.peerIp);
+                  return (
+                    <path
+                      key={`sk::${sk.key}`}
+                      d={sk.d}
+                      fill="none"
+                      stroke={sk.isSubnet ? palette.skeletonSubnetStroke : palette.skeletonStroke}
+                      strokeWidth={1.15}
+                      strokeDasharray="4 5"
+                      opacity={dimmed ? 0.16 : viewMode === "direct" ? 0.28 : 0.55}
+                      pointerEvents="none"
+                    />
+                  );
+                })}
+
+                {/* Active Traffic Curves (Path Hops or Direct Conversations) */}
+                {activeLinks.map((link) => {
+                  const isHovered = hoveredLinkKey === link.key;
+                  const isSelected = selectedLogicalLinkKey === link.key;
+                  const isConnectedToFocus =
+                    activeFocusIp !== null &&
+                    (link.leftIp === activeFocusIp ||
+                      link.rightIp === activeFocusIp ||
+                      link.logicalEdges.some(isLogicalEdgeInFocus));
+
+                  const isDimmed =
+                    hoveredLinkKey !== null
+                      ? !isHovered
+                      : activeFocusIp !== null
+                        ? !isConnectedToFocus
+                        : selectedLogicalLinkKey !== null
+                          ? !isSelected
+                          : false;
+
+                  const highlighted = isHovered || isSelected || isConnectedToFocus;
+                  const baseStroke = highlighted
+                    ? palette.edgeActive
+                    : isDimmed
+                      ? palette.edgeDim
+                      : palette.edgeDefault;
+
+                  const pillLabel = formatBytes(link.totalBytes);
+                  const pillWidth = Math.max(56, pillLabel.length * 7 + 18);
+
+                  return (
+                    <g
+                      key={link.key}
+                      onMouseEnter={() => setHoveredLinkKey(link.key)}
+                      onMouseLeave={() => setHoveredLinkKey(null)}
+                    >
                       <path
                         d={link.d}
                         fill="none"
-                        stroke={highlighted ? palette.pulseActive : palette.pulseDefault}
-                        strokeWidth={Math.max(1.2, Math.min(2.2, link.strokeWidth * 0.5))}
-                        strokeDasharray="5 12"
+                        stroke={baseStroke}
+                        strokeWidth={highlighted ? link.strokeWidth + 0.8 : link.strokeWidth}
+                        strokeOpacity={isDimmed ? 0.25 : highlighted ? 0.95 : 0.72}
                         strokeLinecap="round"
-                        opacity={highlighted ? 0.95 : 0.65}
-                        pointerEvents="none"
-                      >
-                        <animate
-                          attributeName="stroke-dashoffset"
-                          from="34"
-                          to="0"
-                          dur={highlighted ? "1.1s" : "1.9s"}
-                          repeatCount="indefinite"
-                        />
-                      </path>
-                    )}
-
-                    {/* Wide Hit Target */}
-                    <path
-                      d={link.d}
-                      fill="none"
-                      stroke="transparent"
-                      strokeWidth={18}
-                      className="cursor-pointer"
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleSelectHopOrDirect(link);
-                      }}
-                    />
-
-                    {/* Merged Traffic Pill */}
-                    <g
-                      transform={`translate(${link.pillX.toFixed(1)}, ${link.pillY.toFixed(1)})`}
-                      className="cursor-pointer"
-                      opacity={isDimmed ? 0.25 : 1}
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleSelectHopOrDirect(link);
-                      }}
-                    >
-                      <rect
-                        x={-pillWidth / 2}
-                        y={-10}
-                        width={pillWidth}
-                        height={20}
-                        rx={10}
-                        fill={highlighted ? palette.pillActiveFill : palette.pillFill}
-                        stroke={highlighted ? palette.pillActiveStroke : palette.pillStroke}
-                        strokeWidth={1}
                       />
-                      <text
-                        y={3.5}
-                        textAnchor="middle"
-                        fill={highlighted ? palette.pillActiveText : palette.pillText}
-                        className="font-mono text-[9.5px] font-semibold"
+
+                      {/* Subtle Animated Flow Dash */}
+                      {link.totalBytes > 0 && !isDimmed && (
+                        <path
+                          d={link.d}
+                          fill="none"
+                          stroke={highlighted ? palette.pulseActive : palette.pulseDefault}
+                          strokeWidth={Math.max(1.2, Math.min(2.2, link.strokeWidth * 0.5))}
+                          strokeDasharray="5 12"
+                          strokeLinecap="round"
+                          opacity={highlighted ? 0.95 : 0.65}
+                          pointerEvents="none"
+                        >
+                          <animate
+                            attributeName="stroke-dashoffset"
+                            from="34"
+                            to="0"
+                            dur={highlighted ? "1.1s" : "1.9s"}
+                            repeatCount="indefinite"
+                          />
+                        </path>
+                      )}
+
+                      {/* Wide Hit Target */}
+                      <path
+                        d={link.d}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth={18}
+                        className="cursor-pointer"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectHopOrDirect(link);
+                        }}
+                      />
+
+                      {/* Merged Traffic Pill */}
+                      <g
+                        transform={`translate(${link.pillX.toFixed(1)}, ${link.pillY.toFixed(1)})`}
+                        className="cursor-pointer"
+                        opacity={isDimmed ? 0.25 : 1}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectHopOrDirect(link);
+                        }}
                       >
-                        {pillLabel}
-                      </text>
-                    </g>
-                  </g>
-                );
-              })}
-
-              {/* Idle Advertised Subnet Cards (when no active routed host traffic in window) */}
-              {idleSubnets.map((idle) => {
-                const isSelected = selectedIp === idle.peerIp;
-                const isHovered = hoveredNodeIp === idle.peerIp;
-                const dimmed =
-                  activeFocusIp !== null && !connectedIps.has(idle.peerIp) && !isHovered;
-                return (
-                  <g
-                    key={idle.key}
-                    transform={`translate(${idle.x.toFixed(1)}, ${idle.y.toFixed(1)})`}
-                    className="cursor-pointer"
-                    opacity={dimmed ? 0.32 : 1}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onMouseEnter={() => setHoveredNodeIp(idle.peerIp)}
-                    onMouseLeave={() => setHoveredNodeIp(null)}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectEdge(null);
-                      onSelectIp(isSelected ? null : idle.peerIp);
-                    }}
-                  >
-                    <rect
-                      x={-idle.w / 2}
-                      y={-idle.h / 2}
-                      width={idle.w}
-                      height={idle.h}
-                      rx={10}
-                      fill={palette.idleSubnetFill}
-                      stroke={
-                        isSelected
-                          ? palette.cardSelectedStroke
-                          : isHovered
-                            ? palette.cardHoverStroke
-                            : palette.idleSubnetStroke
-                      }
-                      strokeWidth={isSelected || isHovered ? 1.6 : 1.1}
-                      strokeDasharray="4 3"
-                    />
-                    <circle
-                      cx={-idle.w / 2 + 16}
-                      cy={0}
-                      r={4}
-                      fill={palette.routedDot}
-                      opacity={0.85}
-                    />
-                    <text
-                      x={-idle.w / 2 + 28}
-                      y={-3}
-                      fill={palette.subnetFrameText}
-                      className="font-mono text-[11px] font-semibold"
-                    >
-                      {truncateLabel(idle.cidr, 15)}
-                    </text>
-                    <text
-                      x={-idle.w / 2 + 28}
-                      y={12}
-                      fill={palette.mutedText}
-                      className="text-[9.5px]"
-                    >
-                      Advertised · Idle
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Node Cards */}
-              {placedList.map((placed) => {
-                const { node, x, y, w, h, transitBytes } = placed;
-                const isSelected = selectedIp === node.ip;
-                const isHovered = hoveredNodeIp === node.ip;
-                const isOnSelectedLink = activeConversationEndpoints.has(node.ip);
-
-                const isDimmed =
-                  (activeFocusIp !== null && !connectedIps.has(node.ip) && !isHovered) ||
-                  (activeFocusIp === null &&
-                    activeSelectedKey !== null &&
-                    !isOnSelectedLink &&
-                    !isHovered);
-
-                const effectiveBytes = node.total_bytes + transitBytes;
-                const hasTraffic = effectiveBytes > 0;
-                const isPureTransit = node.total_bytes === 0 && transitBytes > 0;
-                const trafficLabel = hasTraffic ? formatBytes(effectiveBytes) : "Idle";
-                const trafficBadgeW = Math.max(36, trafficLabel.length * 6.2 + 12);
-
-                const { title, subtitle, titleMono } = getCardLabel(node);
-                const peerVisual = getPeerStatusVisual(node, isDark);
-
-                let cardFill = palette.cardFill;
-                let cardStroke = palette.cardStroke;
-                if (node.role === "hub") {
-                  cardFill = palette.hubFill;
-                  cardStroke = palette.hubStroke;
-                } else if (node.role === "external") {
-                  if (node.is_broadcast) {
-                    cardFill = palette.broadcastFill;
-                    cardStroke = palette.broadcastStroke;
-                  } else if (node.routed_via_ip) {
-                    cardFill = palette.routedFill;
-                    cardStroke = palette.routedStroke;
-                  } else {
-                    cardFill = palette.extFill;
-                    cardStroke = palette.extStroke;
-                  }
-                } else if (node.enabled && node.online) {
-                  cardStroke = peerVisual.accentStroke;
-                }
-
-                if (isSelected) {
-                  cardStroke = palette.cardSelectedStroke;
-                } else if (isHovered) {
-                  cardStroke = palette.cardHoverStroke;
-                }
-
-                return (
-                  <g
-                    key={node.ip}
-                    transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}
-                    className="cursor-pointer"
-                    opacity={isDimmed ? 0.3 : 1}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onMouseEnter={() => setHoveredNodeIp(node.ip)}
-                    onMouseLeave={() => setHoveredNodeIp(null)}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectEdge(null);
-                      onSelectIp(isSelected ? null : node.ip);
-                    }}
-                  >
-                    <rect
-                      x={-w / 2}
-                      y={-h / 2}
-                      width={w}
-                      height={h}
-                      rx={10}
-                      fill={cardFill}
-                      stroke={cardStroke}
-                      strokeWidth={isSelected || isHovered ? 2 : 1.3}
-                    />
-
-                    {/* Left Role Indicator */}
-                    {node.role === "hub" && (
-                      <g transform={`translate(${-w / 2 + 22}, 0)`}>
                         <rect
-                          x={-13}
+                          x={-pillWidth / 2}
                           y={-11}
-                          width={26}
+                          width={pillWidth}
                           height={22}
-                          rx={6}
-                          fill={palette.hubBadgeFill}
-                          stroke={palette.hubStroke}
+                          rx={11}
+                          fill={highlighted ? palette.pillActiveFill : palette.pillFill}
+                          stroke={highlighted ? palette.pillActiveStroke : palette.pillStroke}
                           strokeWidth={1}
                         />
                         <text
-                          y={3.5}
+                          y={3.8}
                           textAnchor="middle"
-                          fill={palette.hubBadgeText}
-                          className="font-mono text-[9.5px] font-bold"
+                          fill={highlighted ? palette.pillActiveText : palette.pillText}
+                          className="font-mono text-[10.5px] font-semibold"
                         >
-                          wg0
+                          {pillLabel}
                         </text>
                       </g>
-                    )}
-
-                    {node.role === "peer" && (
-                      <g transform={`translate(${-w / 2 + 16}, 0)`}>
-                        <circle r={8} fill={peerVisual.ring} />
-                        <circle r={4} fill={peerVisual.dot} />
-                      </g>
-                    )}
-
-                    {node.role === "external" && (
-                      <g transform={`translate(${-w / 2 + 16}, 0)`}>
-                        <rect
-                          x={-6.5}
-                          y={-6.5}
-                          width={13}
-                          height={13}
-                          rx={3.5}
-                          fill="none"
-                          stroke={
-                            node.is_broadcast
-                              ? palette.broadcastStroke
-                              : node.routed_via_ip
-                                ? palette.routedStroke
-                                : palette.extStroke
-                          }
-                          strokeWidth={1.5}
-                        />
-                        <circle
-                          r={2.8}
-                          fill={
-                            node.is_broadcast
-                              ? palette.broadcastDot
-                              : node.routed_via_ip
-                                ? palette.routedDot
-                                : palette.extDot
-                          }
-                        />
-                      </g>
-                    )}
-
-                    {/* Title & Subtitle */}
-                    <g
-                      transform={`translate(${node.role === "hub" ? -w / 2 + 40 : -w / 2 + 30}, 0)`}
-                    >
-                      <text
-                        y={-4}
-                        fill={palette.titleText}
-                        className={
-                          titleMono
-                            ? "font-mono text-[10.5px] font-semibold"
-                            : "text-[11px] font-semibold"
-                        }
-                      >
-                        {title}
-                      </text>
-                      <text y={11} fill={palette.subtitleText} className="font-mono text-[9.5px]">
-                        {subtitle}
-                      </text>
                     </g>
+                  );
+                })}
 
-                    {/* Right-aligned Traffic Badge */}
-                    <g transform={`translate(${w / 2 - 8}, 0)`}>
+                {/* Idle Advertised Subnet Cards (when no active routed host traffic in window) */}
+                {idleSubnets.map((idle) => {
+                  const isSelected = selectedIp === idle.peerIp;
+                  const isHovered = hoveredNodeIp === idle.peerIp;
+                  const dimmed =
+                    activeFocusIp !== null && !connectedIps.has(idle.peerIp) && !isHovered;
+                  return (
+                    <g
+                      key={idle.key}
+                      transform={`translate(${idle.x.toFixed(1)}, ${idle.y.toFixed(1)})`}
+                      className="cursor-pointer"
+                      opacity={dimmed ? 0.32 : 1}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onMouseEnter={() => setHoveredNodeIp(idle.peerIp)}
+                      onMouseLeave={() => setHoveredNodeIp(null)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectEdge(null);
+                        onSelectIp(isSelected ? null : idle.peerIp);
+                      }}
+                    >
                       <rect
-                        x={-trafficBadgeW}
-                        y={-9.5}
-                        width={trafficBadgeW}
-                        height={19}
-                        rx={6}
-                        fill={hasTraffic ? palette.badgeActiveFill : palette.badgeFill}
+                        x={-idle.w / 2}
+                        y={-idle.h / 2}
+                        width={idle.w}
+                        height={idle.h}
+                        rx={10}
+                        fill={palette.idleSubnetFill}
+                        stroke={
+                          isSelected
+                            ? palette.cardSelectedStroke
+                            : isHovered
+                              ? palette.cardHoverStroke
+                              : palette.idleSubnetStroke
+                        }
+                        strokeWidth={isSelected || isHovered ? 1.6 : 1.1}
+                        strokeDasharray="4 3"
+                      />
+                      <circle
+                        cx={-idle.w / 2 + 16}
+                        cy={0}
+                        r={4}
+                        fill={palette.routedDot}
+                        opacity={0.85}
                       />
                       <text
-                        x={-trafficBadgeW / 2}
-                        y={3}
-                        textAnchor="middle"
-                        fill={hasTraffic ? palette.badgeActiveText : palette.mutedText}
-                        className="font-mono text-[9px] font-semibold"
+                        x={-idle.w / 2 + 28}
+                        y={-3}
+                        fill={palette.subnetFrameText}
+                        className="font-mono text-[11px] font-semibold"
                       >
-                        {trafficLabel}
+                        {truncateLabel(idle.cidr, 15)}
                       </text>
-                      {isPureTransit && (
+                      <text
+                        x={-idle.w / 2 + 28}
+                        y={12}
+                        fill={palette.mutedText}
+                        className="text-[9.5px]"
+                      >
+                        Advertised · Idle
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Node Cards */}
+                {placedList.map((placed) => {
+                  const { node, x, y, w, h, transitBytes } = placed;
+                  const isSelected = selectedIp === node.ip;
+                  const isHovered = hoveredNodeIp === node.ip;
+                  const isOnSelectedLink = activeConversationEndpoints.has(node.ip);
+
+                  const isDimmed =
+                    (activeFocusIp !== null && !connectedIps.has(node.ip) && !isHovered) ||
+                    (activeFocusIp === null &&
+                      activeSelectedKey !== null &&
+                      !isOnSelectedLink &&
+                      !isHovered);
+
+                  const effectiveBytes = node.total_bytes + transitBytes;
+                  const hasTraffic = effectiveBytes > 0;
+                  const isPureTransit = node.total_bytes === 0 && transitBytes > 0;
+                  const trafficLabel = hasTraffic ? formatBytes(effectiveBytes) : "Idle";
+                  const trafficBadgeW = Math.max(38, trafficLabel.length * 6.6 + 14);
+
+                  const { title, subtitle, titleMono } = getCardLabel(node);
+                  const peerVisual = getPeerStatusVisual(node, isDark);
+
+                  let cardFill = palette.cardFill;
+                  let cardStroke = palette.cardStroke;
+                  if (node.role === "hub") {
+                    cardFill = palette.hubFill;
+                    cardStroke = palette.hubStroke;
+                  } else if (node.role === "external") {
+                    if (node.is_broadcast) {
+                      cardFill = palette.broadcastFill;
+                      cardStroke = palette.broadcastStroke;
+                    } else if (node.routed_via_ip) {
+                      cardFill = palette.routedFill;
+                      cardStroke = palette.routedStroke;
+                    } else {
+                      cardFill = palette.extFill;
+                      cardStroke = palette.extStroke;
+                    }
+                  } else if (node.enabled && node.online) {
+                    cardStroke = peerVisual.accentStroke;
+                  }
+
+                  if (isSelected) {
+                    cardStroke = palette.cardSelectedStroke;
+                  } else if (isHovered) {
+                    cardStroke = palette.cardHoverStroke;
+                  }
+
+                  return (
+                    <g
+                      key={node.ip}
+                      transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}
+                      className="cursor-pointer"
+                      opacity={isDimmed ? 0.3 : 1}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onMouseEnter={() => setHoveredNodeIp(node.ip)}
+                      onMouseLeave={() => setHoveredNodeIp(null)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectEdge(null);
+                        onSelectIp(isSelected ? null : node.ip);
+                      }}
+                    >
+                      <rect
+                        x={-w / 2}
+                        y={-h / 2}
+                        width={w}
+                        height={h}
+                        rx={10}
+                        fill={cardFill}
+                        stroke={cardStroke}
+                        strokeWidth={isSelected || isHovered ? 2 : 1.3}
+                      />
+
+                      {/* Left Role Indicator */}
+                      {node.role === "hub" && (
+                        <g transform={`translate(${-w / 2 + 22}, 0)`}>
+                          <rect
+                            x={-13}
+                            y={-11}
+                            width={26}
+                            height={22}
+                            rx={6}
+                            fill={palette.hubBadgeFill}
+                            stroke={palette.hubStroke}
+                            strokeWidth={1}
+                          />
+                          <text
+                            y={3.5}
+                            textAnchor="middle"
+                            fill={palette.hubBadgeText}
+                            className="font-mono text-[9.5px] font-bold"
+                          >
+                            wg0
+                          </text>
+                        </g>
+                      )}
+
+                      {node.role === "peer" && (
+                        <g transform={`translate(${-w / 2 + 16}, 0)`}>
+                          <circle r={8} fill={peerVisual.ring} />
+                          <circle r={4} fill={peerVisual.dot} />
+                        </g>
+                      )}
+
+                      {node.role === "external" && (
+                        <g transform={`translate(${-w / 2 + 16}, 0)`}>
+                          <rect
+                            x={-6.5}
+                            y={-6.5}
+                            width={13}
+                            height={13}
+                            rx={3.5}
+                            fill="none"
+                            stroke={
+                              node.is_broadcast
+                                ? palette.broadcastStroke
+                                : node.routed_via_ip
+                                  ? palette.routedStroke
+                                  : palette.extStroke
+                            }
+                            strokeWidth={1.5}
+                          />
+                          <circle
+                            r={2.8}
+                            fill={
+                              node.is_broadcast
+                                ? palette.broadcastDot
+                                : node.routed_via_ip
+                                  ? palette.routedDot
+                                  : palette.extDot
+                            }
+                          />
+                        </g>
+                      )}
+
+                      {/* Title & Subtitle */}
+                      <g
+                        transform={`translate(${node.role === "hub" ? -w / 2 + 40 : -w / 2 + 30}, 0)`}
+                      >
+                        <text
+                          y={-4.5}
+                          fill={palette.titleText}
+                          className={
+                            titleMono
+                              ? "font-mono text-[11.5px] font-semibold"
+                              : "text-[12px] font-semibold"
+                          }
+                        >
+                          {title}
+                        </text>
+                        <text y={12} fill={palette.subtitleText} className="font-mono text-[10px]">
+                          {subtitle}
+                        </text>
+                      </g>
+
+                      {/* Right-aligned Traffic Badge */}
+                      <g transform={`translate(${w / 2 - 8}, 0)`}>
+                        <rect
+                          x={-trafficBadgeW}
+                          y={-10}
+                          width={trafficBadgeW}
+                          height={20}
+                          rx={6}
+                          fill={hasTraffic ? palette.badgeActiveFill : palette.badgeFill}
+                        />
                         <text
                           x={-trafficBadgeW / 2}
-                          y={16.5}
+                          y={3.2}
                           textAnchor="middle"
-                          fill={palette.mutedText}
-                          className="text-[7.5px] font-medium"
+                          fill={hasTraffic ? palette.badgeActiveText : palette.mutedText}
+                          className="font-mono text-[9.5px] font-semibold"
                         >
-                          transit
+                          {trafficLabel}
                         </text>
-                      )}
+                        {isPureTransit && (
+                          <text
+                            x={-trafficBadgeW / 2}
+                            y={16.5}
+                            textAnchor="middle"
+                            fill={palette.mutedText}
+                            className="text-[7.5px] font-medium"
+                          >
+                            transit
+                          </text>
+                        )}
+                      </g>
                     </g>
-                  </g>
-                );
-              })}
-            </g>
-          </svg>
+                  );
+                })}
+              </g>
+            </svg>
 
-          {/* Compact Zoom / Pan Controls */}
-          <div className="absolute right-3 bottom-3 z-10 flex items-center gap-1 rounded-lg border border-strong bg-surface/95 p-1 shadow-lg backdrop-blur">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => clampZoom(z - 0.2))}
-              disabled={zoom <= MIN_ZOOM}
-              title="Zoom out"
-              aria-label="Zoom out"
-              className="rounded p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary disabled:opacity-40"
-            >
-              <ZoomOut className="h-3.5 w-3.5" />
-            </button>
-            <span className="min-w-[38px] text-center font-mono text-[10px] text-secondary">
-              {Math.round(zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => clampZoom(z + 0.2))}
-              disabled={zoom >= MAX_ZOOM}
-              title="Zoom in"
-              aria-label="Zoom in"
-              className="rounded p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary disabled:opacity-40"
-            >
-              <ZoomIn className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleResetView}
-              disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
-              title="Reset view"
-              aria-label="Reset view"
-              className="rounded p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary disabled:opacity-40"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {/* Link Hover Tooltip */}
-          {tooltip && (
-            <div
-              className="pointer-events-none absolute z-20 w-72 rounded-lg border border-strong bg-surface/95 p-3 text-[11px] shadow-2xl backdrop-blur"
-              style={{
-                left:
-                  tooltip.x > SVG_WIDTH * 0.6
-                    ? undefined
-                    : `${Math.max(2, (tooltip.x / SVG_WIDTH) * 100)}%`,
-                right:
-                  tooltip.x > SVG_WIDTH * 0.6
-                    ? `${Math.max(2, ((SVG_WIDTH - tooltip.x) / SVG_WIDTH) * 100)}%`
-                    : undefined,
-                top:
-                  tooltip.y > SVG_HEIGHT * 0.62
-                    ? undefined
-                    : `${Math.max(4, (tooltip.y / SVG_HEIGHT) * 100)}%`,
-                bottom:
-                  tooltip.y > SVG_HEIGHT * 0.62
-                    ? `${Math.max(4, ((SVG_HEIGHT - tooltip.y) / SVG_HEIGHT) * 100)}%`
-                    : undefined,
-              }}
-            >
-              <div className="mb-1.5 border-b border-subtle pb-1.5">
-                <div className="truncate font-semibold text-primary">{tooltip.title}</div>
-                <div className="font-mono text-[10px] text-secondary">{tooltip.subtitle}</div>
-              </div>
-
-              <div className="space-y-1 font-mono text-[10.5px]">
-                <div className="flex justify-between gap-2">
-                  <span className="truncate text-sky-600 dark:text-sky-400">
-                    {tooltip.forwardLabel}
-                  </span>
-                  <span className="shrink-0 text-primary">{formatBytes(tooltip.forwardBytes)}</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="truncate text-emerald-600 dark:text-emerald-400">
-                    {tooltip.reverseLabel}
-                  </span>
-                  <span className="shrink-0 text-primary">{formatBytes(tooltip.reverseBytes)}</span>
-                </div>
-                <div className="flex justify-between border-t border-subtle pt-1">
-                  <span className="text-muted">
-                    Total ({tooltip.flowCount} {tooltip.flowCount === 1 ? "flow" : "flows"})
-                  </span>
-                  <span className="font-semibold text-primary">
-                    {formatBytes(tooltip.totalBytes)}
-                  </span>
-                </div>
-              </div>
-
-              {tooltip.topFlows.length > 0 && (
-                <div className="mt-2 space-y-1 border-t border-subtle pt-1.5">
-                  <div className="text-[9.5px] font-semibold uppercase tracking-wider text-muted">
-                    Top End-to-End Flows
-                  </div>
-                  {tooltip.topFlows.map((e) => (
-                    <div
-                      key={`${e.src_ip}->${e.dst_ip}`}
-                      className="flex items-center justify-between gap-2 font-mono text-[10px]"
-                    >
-                      <span className="truncate text-secondary">
-                        {e.src_alias || e.src_ip} → {e.dst_alias || e.dst_ip}
-                      </span>
-                      <span className="shrink-0 font-semibold text-primary">
-                        {formatBytes(e.total_bytes)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {tooltip.protocols.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1 border-t border-subtle pt-1.5">
-                  {tooltip.protocols.map((proto) => (
-                    <span
-                      key={proto}
-                      className="rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-secondary"
-                    >
-                      {proto}
-                    </span>
-                  ))}
-                </div>
-              )}
+            {/* Compact Zoom / Pan / Fullscreen Controls */}
+            <div className="absolute right-3 bottom-3 z-10 flex items-center gap-1 rounded-lg border border-strong bg-surface/95 p-1 shadow-lg backdrop-blur">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => clampZoom(z - 0.2))}
+                disabled={zoom <= MIN_ZOOM}
+                title="Zoom out"
+                aria-label="Zoom out"
+                className="rounded p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary disabled:opacity-40"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-[38px] text-center font-mono text-[10px] text-secondary">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => clampZoom(z + 0.2))}
+                disabled={zoom >= MAX_ZOOM}
+                title="Zoom in"
+                aria-label="Zoom in"
+                className="rounded p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary disabled:opacity-40"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleResetView}
+                disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
+                title="Reset view"
+                aria-label="Reset view"
+                className="rounded p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary disabled:opacity-40"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+              <div className="mx-0.5 h-3.5 w-px bg-subtle" />
+              <button
+                type="button"
+                onClick={() => setIsExpanded((v) => !v)}
+                title={isExpanded ? "Exit fullscreen (Esc)" : "Expand canvas"}
+                aria-label={isExpanded ? "Exit fullscreen" : "Expand canvas"}
+                className="rounded p-1.5 text-secondary transition hover:bg-surface-hover hover:text-primary"
+              >
+                {isExpanded ? (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Expand className="h-3.5 w-3.5" />
+                )}
+              </button>
             </div>
-          )}
-        </div>
-      )}
-    </div>
+
+            {/* Link Hover Tooltip */}
+            {tooltip && (
+              <div
+                className="pointer-events-none absolute z-20 w-72 rounded-lg border border-strong bg-surface/95 p-3 text-[11px] shadow-2xl backdrop-blur"
+                style={{
+                  left:
+                    tooltip.x > SVG_WIDTH * 0.6
+                      ? undefined
+                      : `${Math.max(2, (tooltip.x / SVG_WIDTH) * 100)}%`,
+                  right:
+                    tooltip.x > SVG_WIDTH * 0.6
+                      ? `${Math.max(2, ((SVG_WIDTH - tooltip.x) / SVG_WIDTH) * 100)}%`
+                      : undefined,
+                  top:
+                    tooltip.y > dynamicHeight * 0.62
+                      ? undefined
+                      : `${Math.max(4, (tooltip.y / dynamicHeight) * 100)}%`,
+                  bottom:
+                    tooltip.y > dynamicHeight * 0.62
+                      ? `${Math.max(4, ((dynamicHeight - tooltip.y) / dynamicHeight) * 100)}%`
+                      : undefined,
+                }}
+              >
+                <div className="mb-1.5 border-b border-subtle pb-1.5">
+                  <div className="truncate font-semibold text-primary">{tooltip.title}</div>
+                  <div className="font-mono text-[10px] text-secondary">{tooltip.subtitle}</div>
+                </div>
+
+                <div className="space-y-1 font-mono text-[10.5px]">
+                  <div className="flex justify-between gap-2">
+                    <span className="truncate text-sky-600 dark:text-sky-400">
+                      {tooltip.forwardLabel}
+                    </span>
+                    <span className="shrink-0 text-primary">
+                      {formatBytes(tooltip.forwardBytes)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="truncate text-emerald-600 dark:text-emerald-400">
+                      {tooltip.reverseLabel}
+                    </span>
+                    <span className="shrink-0 text-primary">
+                      {formatBytes(tooltip.reverseBytes)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-t border-subtle pt-1">
+                    <span className="text-muted">
+                      Total ({tooltip.flowCount} {tooltip.flowCount === 1 ? "flow" : "flows"})
+                    </span>
+                    <span className="font-semibold text-primary">
+                      {formatBytes(tooltip.totalBytes)}
+                    </span>
+                  </div>
+                </div>
+
+                {tooltip.topFlows.length > 0 && (
+                  <div className="mt-2 space-y-1 border-t border-subtle pt-1.5">
+                    <div className="text-[9.5px] font-semibold uppercase tracking-wider text-muted">
+                      Top End-to-End Flows
+                    </div>
+                    {tooltip.topFlows.map((e) => (
+                      <div
+                        key={`${e.src_ip}->${e.dst_ip}`}
+                        className="flex items-center justify-between gap-2 font-mono text-[10px]"
+                      >
+                        <span className="truncate text-secondary">
+                          {e.src_alias || e.src_ip} → {e.dst_alias || e.dst_ip}
+                        </span>
+                        <span className="shrink-0 font-semibold text-primary">
+                          {formatBytes(e.total_bytes)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {tooltip.protocols.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1 border-t border-subtle pt-1.5">
+                    {tooltip.protocols.map((proto) => (
+                      <span
+                        key={proto}
+                        className="rounded border border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-secondary"
+                      >
+                        {proto}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </>
   );
 }

@@ -323,7 +323,7 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
   const modeStyle = status ? modeBadgeStyle(status.mode) : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -478,50 +478,50 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
 
       {/* Summary KPI Row */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-xs dark:shadow-none">
+        <div className="rounded-xl border border-subtle bg-surface p-3 shadow-xs dark:shadow-none">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-secondary">Total Nodes</span>
             <Network className="h-4 w-4 text-muted" />
           </div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-primary">{nodes.length}</div>
-          <div className="mt-1 font-mono text-[11px] text-muted">
+          <div className="mt-1.5 font-mono text-xl font-semibold text-primary">{nodes.length}</div>
+          <div className="mt-0.5 font-mono text-[11px] text-muted">
             {summary.hubCount} hub · {summary.peerCount} peers · {summary.externalCount} external
           </div>
         </div>
 
-        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-xs dark:shadow-none">
+        <div className="rounded-xl border border-subtle bg-surface p-3 shadow-xs dark:shadow-none">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-secondary">Online Peers</span>
             <Users className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           </div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-emerald-600 dark:text-emerald-400">
+          <div className="mt-1.5 font-mono text-xl font-semibold text-emerald-600 dark:text-emerald-400">
             {summary.onlinePeers}
             <span className="text-sm font-normal text-muted"> / {summary.peerCount}</span>
           </div>
-          <div className="mt-1 text-[11px] text-muted">Active WireGuard peers</div>
+          <div className="mt-0.5 text-[11px] text-muted">Active WireGuard peers</div>
         </div>
 
-        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-xs dark:shadow-none">
+        <div className="rounded-xl border border-subtle bg-surface p-3 shadow-xs dark:shadow-none">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-secondary">Active Links</span>
             <Share2 className="h-4 w-4 text-muted" />
           </div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-primary">{edges.length}</div>
-          <div className="mt-1 font-mono text-[11px] text-muted">
+          <div className="mt-1.5 font-mono text-xl font-semibold text-primary">{edges.length}</div>
+          <div className="mt-0.5 font-mono text-[11px] text-muted">
             {summary.totalFlows.toLocaleString()} {summary.totalFlows === 1 ? "flow" : "flows"} in{" "}
             {range}
           </div>
         </div>
 
-        <div className="rounded-xl border border-subtle bg-surface p-4 shadow-xs dark:shadow-none">
+        <div className="rounded-xl border border-subtle bg-surface p-3 shadow-xs dark:shadow-none">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-secondary">Observed Traffic</span>
             <ArrowDownUp className="h-4 w-4 text-muted" />
           </div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-primary">
+          <div className="mt-1.5 font-mono text-xl font-semibold text-primary">
             {formatBytes(summary.observedBytes)}
           </div>
-          <div className="mt-1 font-mono text-[11px] text-secondary">
+          <div className="mt-0.5 font-mono text-[11px] text-secondary">
             <span className="text-sky-600 dark:text-sky-400">↑</span>{" "}
             {formatBytes(summary.observedSent)} /{" "}
             <span className="text-emerald-600 dark:text-emerald-400">↓</span>{" "}
@@ -530,8 +530,8 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
         </div>
       </div>
 
-      {/* Main Workspace: Spacious Canvas + Right-hand Inspector Panel */}
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+      {/* Main Workspace: Full-Width Hero Canvas + Contextual Floating Inspector Drawer */}
+      <div className="relative space-y-4 lg:space-y-0">
         <TopologyGraph
           topology={visibleTopology}
           range={range}
@@ -542,55 +542,59 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
           onSelectEdge={setSelectedEdgeKey}
         />
 
-        {/* Right-Hand Inspector Panel */}
-        <aside className="flex flex-col rounded-xl border border-subtle bg-surface p-5 shadow-xs dark:shadow-none">
-          {selectedNode ? (
-            <NodeInspector
-              node={selectedNode}
-              connectedEdges={connectedEdges}
-              transitInfo={transitByIp.get(selectedNode.ip) ?? null}
-              onClear={() => setSelectedIp(null)}
-              onSelectEdge={(edgeKey) => {
-                setSelectedIp(null);
-                setSelectedEdgeKey(edgeKey);
-              }}
-              onSelectNode={(ip) => {
-                setSelectedEdgeKey(null);
-                setSelectedIp(ip);
-              }}
-              onInspectFlows={() => onViewFlowsForNode(selectedNode)}
-            />
-          ) : selectedEdge ? (
-            <EdgeInspector
-              edge={selectedEdge}
-              reverseEdge={reverseEdge}
-              srcNode={nodeMap.get(selectedEdge.src_ip) ?? null}
-              dstNode={nodeMap.get(selectedEdge.dst_ip) ?? null}
-              onClear={() => setSelectedEdgeKey(null)}
-              onSelectNode={(ip) => {
-                setSelectedEdgeKey(null);
-                setSelectedIp(ip);
-              }}
-              onInspectFlows={() => onViewFlowsForEdge(selectedEdge)}
-            />
-          ) : (
-            <DefaultInspector
-              nodes={sortedNodes}
-              topEdges={topEdges}
-              transitByIp={transitByIp}
-              loading={loading}
-              onSelectNode={(ip) => {
-                setSelectedEdgeKey(null);
-                setSelectedIp(ip);
-              }}
-              onSelectEdge={(edgeKey) => {
-                setSelectedIp(null);
-                setSelectedEdgeKey(edgeKey);
-              }}
-            />
-          )}
-        </aside>
+        {(selectedNode || selectedEdge) && (
+          <aside className="flex flex-col rounded-xl border border-strong bg-surface/95 p-5 shadow-xl backdrop-blur lg:absolute lg:top-16 lg:right-4 lg:bottom-4 lg:z-30 lg:w-[350px] lg:overflow-y-auto lg:shadow-2xl">
+            {selectedNode ? (
+              <NodeInspector
+                node={selectedNode}
+                connectedEdges={connectedEdges}
+                transitInfo={transitByIp.get(selectedNode.ip) ?? null}
+                onClear={() => setSelectedIp(null)}
+                onSelectEdge={(edgeKey) => {
+                  setSelectedIp(null);
+                  setSelectedEdgeKey(edgeKey);
+                }}
+                onSelectNode={(ip) => {
+                  setSelectedEdgeKey(null);
+                  setSelectedIp(ip);
+                }}
+                onInspectFlows={() => onViewFlowsForNode(selectedNode)}
+              />
+            ) : selectedEdge ? (
+              <EdgeInspector
+                edge={selectedEdge}
+                reverseEdge={reverseEdge}
+                srcNode={nodeMap.get(selectedEdge.src_ip) ?? null}
+                dstNode={nodeMap.get(selectedEdge.dst_ip) ?? null}
+                onClear={() => setSelectedEdgeKey(null)}
+                onSelectNode={(ip) => {
+                  setSelectedEdgeKey(null);
+                  setSelectedIp(ip);
+                }}
+                onInspectFlows={() => onViewFlowsForEdge(selectedEdge)}
+              />
+            ) : null}
+          </aside>
+        )}
       </div>
+
+      {/* Bottom Nodes & Top Active Links Directory */}
+      <TopologyDirectory
+        nodes={sortedNodes}
+        topEdges={topEdges}
+        transitByIp={transitByIp}
+        loading={loading}
+        selectedIp={selectedIp}
+        selectedEdgeKey={selectedEdgeKey}
+        onSelectNode={(ip) => {
+          setSelectedEdgeKey(null);
+          setSelectedIp(ip);
+        }}
+        onSelectEdge={(edgeKey) => {
+          setSelectedIp(null);
+          setSelectedEdgeKey(edgeKey);
+        }}
+      />
     </div>
   );
 }
@@ -1023,11 +1027,13 @@ function EdgeInspector({
   );
 }
 
-function DefaultInspector({
+function TopologyDirectory({
   nodes,
   topEdges,
   transitByIp,
   loading,
+  selectedIp,
+  selectedEdgeKey,
   onSelectNode,
   onSelectEdge,
 }: {
@@ -1035,146 +1041,149 @@ function DefaultInspector({
   topEdges: TopologyEdge[];
   transitByIp: Map<string, TransitSummary>;
   loading: boolean;
+  selectedIp: string | null;
+  selectedEdgeKey: string | null;
   onSelectNode: (ip: string) => void;
   onSelectEdge: (edgeKey: string) => void;
 }) {
   return (
-    <div className="flex h-full flex-col gap-5">
-      <div className="border-b border-subtle pb-3">
-        <h2 className="text-sm font-semibold text-primary">Inspector</h2>
-        <p className="mt-0.5 text-[11px] text-secondary">
-          Select a node or traffic link on the canvas, or pick one below to inspect details.
-        </p>
+    <div className="grid gap-4 lg:grid-cols-2">
+      {/* Clickable Nodes List */}
+      <div className="rounded-xl border border-subtle bg-surface p-4 shadow-xs dark:shadow-none">
+        <div className="mb-3 flex items-center justify-between border-b border-subtle pb-2.5">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-secondary">Nodes</h3>
+            <p className="text-[11px] text-muted">Click a node to open details in the inspector</p>
+          </div>
+          <span className="font-mono text-xs text-muted">{nodes.length}</span>
+        </div>
+
+        {loading && nodes.length === 0 ? (
+          <div className="py-6 text-center text-xs text-muted">Loading topology index...</div>
+        ) : nodes.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-subtle bg-surface-subtle/40 px-3 py-4 text-center text-xs text-muted">
+            No nodes recorded yet.
+          </div>
+        ) : (
+          <div className="grid max-h-60 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-2">
+            {nodes.map((node) => {
+              const badge = nodeStatusBadge(node);
+              const isSelected = selectedIp === node.ip;
+              const transitBytes = transitByIp.get(node.ip)?.bytes ?? 0;
+              const displayBytes = node.total_bytes + transitBytes;
+              return (
+                <button
+                  key={node.ip}
+                  type="button"
+                  onClick={() => onSelectNode(node.ip)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition ${
+                    isSelected
+                      ? "border-emerald-500/50 bg-emerald-500/10"
+                      : "border-subtle bg-surface-subtle/60 hover:border-strong hover:bg-surface-hover"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <NodeRoleIcon node={node} />
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium text-primary">
+                        {node.alias || node.ip}
+                      </div>
+                      <div className="truncate font-mono text-[10px] text-muted">
+                        {node.ip}
+                        {node.routed_subnets.length > 0 && (
+                          <span className="ml-1.5 text-teal-600 dark:text-teal-400">
+                            · +{node.routed_subnets.length}{" "}
+                            {node.routed_subnets.length === 1 ? "subnet" : "subnets"}
+                          </span>
+                        )}
+                        {node.routed_via_alias && (
+                          <span className="ml-1.5 text-teal-600 dark:text-teal-400">
+                            · via {node.routed_via_alias}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className="font-mono text-[11px] font-semibold text-primary">
+                      {formatBytes(displayBytes)}
+                      {transitBytes > 0 && node.total_bytes === 0 && (
+                        <span className="ml-1 text-[9px] font-normal text-sky-600 dark:text-sky-400">
+                          transit
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`inline-block rounded-full border px-1.5 py-0 text-[9px] font-medium ${badge.classes}`}
+                    >
+                      {badge.label}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {loading && nodes.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center text-xs text-muted">
-          Loading topology index...
+      {/* Top Active Links */}
+      <div className="rounded-xl border border-subtle bg-surface p-4 shadow-xs dark:shadow-none">
+        <div className="mb-3 flex items-center justify-between border-b border-subtle pb-2.5">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-secondary">
+              Top Active Links
+            </h3>
+            <p className="text-[11px] text-muted">
+              Click a link to inspect traffic &amp; protocols
+            </p>
+          </div>
+          <span className="font-mono text-xs text-muted">{topEdges.length}</span>
         </div>
-      ) : (
-        <>
-          {/* Clickable Nodes List */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
-                Nodes
-              </h3>
-              <span className="font-mono text-[11px] text-muted">{nodes.length}</span>
-            </div>
 
-            {nodes.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-subtle bg-surface-subtle/40 px-3 py-4 text-center text-xs text-muted">
-                No nodes recorded yet.
-              </div>
-            ) : (
-              <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
-                {nodes.map((node) => {
-                  const badge = nodeStatusBadge(node);
-                  return (
-                    <button
-                      key={node.ip}
-                      type="button"
-                      onClick={() => onSelectNode(node.ip)}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-subtle/60 px-2.5 py-2 text-left transition hover:border-strong hover:bg-surface-hover"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <NodeRoleIcon node={node} />
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium text-primary">
-                            {node.alias || node.ip}
-                          </div>
-                          <div className="truncate font-mono text-[10px] text-muted">
-                            {node.ip}
-                            {node.routed_subnets.length > 0 && (
-                              <span className="ml-1.5 text-teal-600 dark:text-teal-400">
-                                · +{node.routed_subnets.length}{" "}
-                                {node.routed_subnets.length === 1 ? "subnet" : "subnets"}
-                              </span>
-                            )}
-                            {node.routed_via_alias && (
-                              <span className="ml-1.5 text-teal-600 dark:text-teal-400">
-                                · via {node.routed_via_alias}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="shrink-0 text-right">
-                        {(() => {
-                          const transitBytes = transitByIp.get(node.ip)?.bytes ?? 0;
-                          const displayBytes = node.total_bytes + transitBytes;
-                          return (
-                            <div className="font-mono text-[11px] font-semibold text-primary">
-                              {formatBytes(displayBytes)}
-                              {transitBytes > 0 && node.total_bytes === 0 && (
-                                <span className="ml-1 text-[9px] font-normal text-sky-600 dark:text-sky-400">
-                                  transit
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })()}
-                        <span
-                          className={`inline-block rounded-full border px-1.5 py-0 text-[9px] font-medium ${badge.classes}`}
-                        >
-                          {badge.label}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+        {loading && topEdges.length === 0 ? (
+          <div className="py-6 text-center text-xs text-muted">Loading active links...</div>
+        ) : topEdges.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-subtle bg-surface-subtle/40 px-3 py-4 text-center text-xs text-muted">
+            No active links in this time window.
           </div>
-
-          {/* Top Active Links */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
-                Top Active Links
-              </h3>
-              <span className="font-mono text-[11px] text-muted">{topEdges.length}</span>
-            </div>
-
-            {topEdges.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-subtle bg-surface-subtle/40 px-3 py-4 text-center text-xs text-muted">
-                No active links in this time window.
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {topEdges.map((edge) => {
-                  const edgeKey = `${edge.src_ip}->${edge.dst_ip}`;
-                  return (
-                    <button
-                      key={edgeKey}
-                      type="button"
-                      onClick={() => onSelectEdge(edgeKey)}
-                      className="w-full rounded-lg border border-subtle bg-surface-subtle/60 px-2.5 py-2 text-left transition hover:border-strong hover:bg-surface-hover"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-medium text-primary">
-                          {edge.src_alias || edge.src_ip} → {edge.dst_alias || edge.dst_ip}
-                        </span>
-                        <span className="shrink-0 font-mono text-[11px] font-semibold text-primary">
-                          {formatBytes(edge.total_bytes)}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-muted">
-                        <span>
-                          {edge.src_ip} → {edge.dst_ip}
-                        </span>
-                        <span>
-                          {edge.flow_count} {edge.flow_count === 1 ? "flow" : "flows"}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+        ) : (
+          <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
+            {topEdges.map((edge) => {
+              const edgeKey = `${edge.src_ip}->${edge.dst_ip}`;
+              const isSelected = selectedEdgeKey === edgeKey;
+              return (
+                <button
+                  key={edgeKey}
+                  type="button"
+                  onClick={() => onSelectEdge(edgeKey)}
+                  className={`w-full rounded-lg border px-3 py-2 text-left transition ${
+                    isSelected
+                      ? "border-emerald-500/50 bg-emerald-500/10"
+                      : "border-subtle bg-surface-subtle/60 hover:border-strong hover:bg-surface-hover"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-medium text-primary">
+                      {edge.src_alias || edge.src_ip} → {edge.dst_alias || edge.dst_ip}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] font-semibold text-primary">
+                      {formatBytes(edge.total_bytes)}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-muted">
+                    <span>
+                      {edge.src_ip} → {edge.dst_ip}
+                    </span>
+                    <span>
+                      {edge.flow_count} {edge.flow_count === 1 ? "flow" : "flows"}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
-        </>
-      )}
+        )}
+      </div>
     </div>
   );
 }
