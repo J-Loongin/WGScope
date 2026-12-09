@@ -34,6 +34,12 @@ interface TopologyPageProps {
   onViewFlowsForEdge: (edge: TopologyEdge) => void;
 }
 
+interface TransitSummary {
+  bytes: number;
+  flows: number;
+  edges: TopologyEdge[];
+}
+
 const RANGE_OPTIONS: { value: FlowRange; label: string }[] = [
   { value: "15m", label: "15m" },
   { value: "1h", label: "1h" },
@@ -76,6 +82,12 @@ function nodeStatusBadge(node: TopologyNode): {
     return {
       classes: "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300",
       label: "Hub",
+    };
+  }
+  if (node.role === "external" && node.is_broadcast) {
+    return {
+      classes: "border-subtle bg-surface-subtle text-secondary",
+      label: "Broadcast",
     };
   }
   if (node.role === "external" && node.routed_via_ip) {
@@ -125,6 +137,9 @@ function NodeRoleIcon({ node }: { node: TopologyNode }) {
       />
     );
   }
+  if (node.role === "external" && node.is_broadcast) {
+    return <Radio className="h-4 w-4 text-muted" />;
+  }
   if (node.role === "external" && node.routed_via_ip) {
     return <Route className="h-4 w-4 text-teal-600 dark:text-teal-400" />;
   }
@@ -134,6 +149,7 @@ function NodeRoleIcon({ node }: { node: TopologyNode }) {
 export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: TopologyPageProps) {
   const [range, setRange] = useState<FlowRange>("1h");
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [showBroadcast, setShowBroadcast] = useState(false);
   const [selectedIp, setSelectedIp] = useState<string | null>(null);
   const [selectedEdgeKey, setSelectedEdgeKey] = useState<string | null>(null);
   const [status, setStatus] = useState<FlowStatusResponse | null>(null);
@@ -183,8 +199,27 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
     return () => clearInterval(interval);
   }, [autoRefresh, loadData]);
 
-  const nodes = topology?.nodes ?? [];
-  const edges = topology?.edges ?? [];
+  const allNodes = topology?.nodes ?? [];
+  const broadcastCount = useMemo(
+    () => allNodes.filter((n) => n.role === "external" && n.is_broadcast).length,
+    [allNodes],
+  );
+
+  const visibleTopology = useMemo<FlowTopologyResponse | null>(() => {
+    if (!topology) return null;
+    if (showBroadcast || broadcastCount === 0) return topology;
+    const hiddenIps = new Set(
+      topology.nodes.filter((n) => n.role === "external" && n.is_broadcast).map((n) => n.ip),
+    );
+    return {
+      range: topology.range,
+      nodes: topology.nodes.filter((n) => !hiddenIps.has(n.ip)),
+      edges: topology.edges.filter((e) => !hiddenIps.has(e.src_ip) && !hiddenIps.has(e.dst_ip)),
+    };
+  }, [broadcastCount, showBroadcast, topology]);
+
+  const nodes = visibleTopology?.nodes ?? [];
+  const edges = visibleTopology?.edges ?? [];
 
   const summary = useMemo(() => {
     const hubCount = nodes.filter((n) => n.role === "hub").length;
@@ -223,14 +258,46 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
     return map;
   }, [nodes]);
 
+  const transitByIp = useMemo(() => {
+    const map = new Map<string, TransitSummary>();
+    const addTransit = (targetIp: string | null | undefined, edge: TopologyEdge) => {
+      if (!targetIp || targetIp === edge.src_ip || targetIp === edge.dst_ip) return;
+      const entry = map.get(targetIp) ?? { bytes: 0, flows: 0, edges: [] };
+      entry.bytes += edge.total_bytes;
+      entry.flows += edge.flow_count;
+      entry.edges.push(edge);
+      map.set(targetIp, entry);
+    };
+    const hubNode = nodes.find((n) => n.role === "hub");
+    for (const e of edges) {
+      const srcVia = nodeMap.get(e.src_ip)?.routed_via_ip ?? null;
+      const dstVia = nodeMap.get(e.dst_ip)?.routed_via_ip ?? null;
+      addTransit(srcVia, e);
+      if (dstVia !== srcVia) {
+        addTransit(dstVia, e);
+      }
+      if (hubNode && e.src_ip !== hubNode.ip && e.dst_ip !== hubNode.ip) {
+        if (!(srcVia && srcVia === dstVia)) {
+          addTransit(hubNode.ip, e);
+        }
+      }
+    }
+    for (const entry of map.values()) {
+      entry.edges.sort((a, b) => b.total_bytes - a.total_bytes);
+    }
+    return map;
+  }, [edges, nodeMap, nodes]);
+
   const sortedNodes = useMemo(() => {
     const rank = (role: TopologyNode["role"]) => (role === "hub" ? 0 : role === "peer" ? 1 : 2);
     return [...nodes].sort((a, b) => {
       const roleDiff = rank(a.role) - rank(b.role);
       if (roleDiff !== 0) return roleDiff;
-      return b.total_bytes - a.total_bytes;
+      const aTotal = a.total_bytes + (transitByIp.get(a.ip)?.bytes ?? 0);
+      const bTotal = b.total_bytes + (transitByIp.get(b.ip)?.bytes ?? 0);
+      return bTotal - aTotal;
     });
-  }, [nodes]);
+  }, [nodes, transitByIp]);
 
   const topEdges = useMemo(
     () => [...edges].sort((a, b) => b.total_bytes - a.total_bytes).slice(0, 5),
@@ -240,6 +307,10 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
   const selectedNode = selectedIp ? (nodeMap.get(selectedIp) ?? null) : null;
   const selectedEdge = selectedEdgeKey
     ? (edges.find((e) => `${e.src_ip}->${e.dst_ip}` === selectedEdgeKey) ?? null)
+    : null;
+  const reverseEdge = selectedEdge
+    ? (edges.find((e) => e.src_ip === selectedEdge.dst_ip && e.dst_ip === selectedEdge.src_ip) ??
+      null)
     : null;
 
   const connectedEdges = useMemo(() => {
@@ -283,6 +354,25 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
               );
             })}
           </div>
+
+          {/* Broadcast Filter Toggle */}
+          {broadcastCount > 0 && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showBroadcast}
+              onClick={() => setShowBroadcast((v) => !v)}
+              title="Toggle visibility of broadcast and multicast traffic"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                showBroadcast
+                  ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                  : "border-subtle bg-surface text-secondary hover:text-primary"
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" />
+              Broadcast ({broadcastCount})
+            </button>
+          )}
 
           {/* 10s Auto-Refresh Toggle */}
           <button
@@ -443,7 +533,7 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
       {/* Main Workspace: Spacious Canvas + Right-hand Inspector Panel */}
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
         <TopologyGraph
-          topology={topology}
+          topology={visibleTopology}
           range={range}
           loading={loading}
           selectedIp={selectedIp}
@@ -458,6 +548,7 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
             <NodeInspector
               node={selectedNode}
               connectedEdges={connectedEdges}
+              transitInfo={transitByIp.get(selectedNode.ip) ?? null}
               onClear={() => setSelectedIp(null)}
               onSelectEdge={(edgeKey) => {
                 setSelectedIp(null);
@@ -472,6 +563,7 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
           ) : selectedEdge ? (
             <EdgeInspector
               edge={selectedEdge}
+              reverseEdge={reverseEdge}
               srcNode={nodeMap.get(selectedEdge.src_ip) ?? null}
               dstNode={nodeMap.get(selectedEdge.dst_ip) ?? null}
               onClear={() => setSelectedEdgeKey(null)}
@@ -485,6 +577,7 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
             <DefaultInspector
               nodes={sortedNodes}
               topEdges={topEdges}
+              transitByIp={transitByIp}
               loading={loading}
               onSelectNode={(ip) => {
                 setSelectedEdgeKey(null);
@@ -505,6 +598,7 @@ export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: Topolog
 function NodeInspector({
   node,
   connectedEdges,
+  transitInfo,
   onClear,
   onSelectEdge,
   onSelectNode,
@@ -512,6 +606,7 @@ function NodeInspector({
 }: {
   node: TopologyNode;
   connectedEdges: TopologyEdge[];
+  transitInfo: TransitSummary | null;
   onClear: () => void;
   onSelectEdge: (edgeKey: string) => void;
   onSelectNode: (ip: string) => void;
@@ -624,6 +719,22 @@ function NodeInspector({
         </button>
       )}
 
+      {transitInfo && transitInfo.bytes > 0 && (
+        <div className="rounded-lg border border-sky-500/25 bg-sky-500/10 p-3">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+            Forwarded Transit
+          </div>
+          <div className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="font-mono text-sm font-semibold text-primary">
+              {formatBytes(transitInfo.bytes)}
+            </span>
+            <span className="font-mono text-[11px] text-secondary">
+              {transitInfo.flows.toLocaleString()} {transitInfo.flows === 1 ? "flow" : "flows"}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Connected Links */}
       <div className="min-h-0 flex-1 space-y-2">
         <div className="flex items-center justify-between">
@@ -635,7 +746,7 @@ function NodeInspector({
 
         {connectedEdges.length === 0 ? (
           <div className="rounded-lg border border-dashed border-subtle bg-surface-subtle/40 px-3 py-5 text-center text-xs text-muted">
-            No active traffic links in this time window.
+            No active direct traffic links in this time window.
           </div>
         ) : (
           <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
@@ -683,6 +794,47 @@ function NodeInspector({
         )}
       </div>
 
+      {transitInfo && transitInfo.edges.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
+              Forwarded / Transit Links
+            </h3>
+            <span className="font-mono text-[11px] text-muted">{transitInfo.edges.length}</span>
+          </div>
+          <div className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5">
+            {transitInfo.edges.map((edge) => {
+              const edgeKey = `${edge.src_ip}->${edge.dst_ip}`;
+              return (
+                <button
+                  key={edgeKey}
+                  type="button"
+                  onClick={() => onSelectEdge(edgeKey)}
+                  className="w-full rounded-lg border border-subtle bg-surface-subtle/60 p-2 text-left transition hover:border-strong hover:bg-surface-hover"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-medium text-primary">
+                      {edge.src_alias || edge.src_ip} → {edge.dst_alias || edge.dst_ip}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] font-semibold text-primary">
+                      {formatBytes(edge.total_bytes)}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-muted">
+                    <span>
+                      {edge.src_ip} → {edge.dst_ip}
+                    </span>
+                    <span>
+                      {edge.flow_count} {edge.flow_count === 1 ? "flow" : "flows"}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <button
         type="button"
         onClick={onInspectFlows}
@@ -697,6 +849,7 @@ function NodeInspector({
 
 function EdgeInspector({
   edge,
+  reverseEdge,
   srcNode,
   dstNode,
   onClear,
@@ -704,26 +857,37 @@ function EdgeInspector({
   onInspectFlows,
 }: {
   edge: TopologyEdge;
+  reverseEdge: TopologyEdge | null;
   srcNode: TopologyNode | null;
   dstNode: TopologyNode | null;
   onClear: () => void;
   onSelectNode: (ip: string) => void;
   onInspectFlows: () => void;
 }) {
+  const combinedTotal = edge.total_bytes + (reverseEdge?.total_bytes ?? 0);
+  const combinedFlows = edge.flow_count + (reverseEdge?.flow_count ?? 0);
+  const mergedProtocols = Array.from(
+    new Set([...edge.protocols, ...(reverseEdge?.protocols ?? [])]),
+  );
+
   return (
     <div className="flex h-full flex-col gap-4">
       <div className="flex items-start justify-between gap-2 border-b border-subtle pb-3">
         <div className="min-w-0">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-            Active Traffic Link
+            {reverseEdge ? "Bidirectional Traffic Link" : "Active Traffic Link"}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-sm font-semibold text-primary">
             <span className="truncate">{edge.src_alias || edge.src_ip}</span>
-            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted" />
+            {reverseEdge ? (
+              <ArrowDownUp className="h-3.5 w-3.5 shrink-0 text-muted" />
+            ) : (
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted" />
+            )}
             <span className="truncate">{edge.dst_alias || edge.dst_ip}</span>
           </div>
           <div className="mt-1 font-mono text-[11px] text-secondary">
-            {edge.src_ip} → {edge.dst_ip}
+            {edge.src_ip} {reverseEdge ? "↔" : "→"} {edge.dst_ip}
           </div>
         </div>
 
@@ -756,27 +920,52 @@ function EdgeInspector({
         <div className="rounded-lg border border-subtle bg-surface-subtle/60 p-2.5">
           <div className="text-[10px] uppercase tracking-wider text-muted">Total</div>
           <div className="mt-0.5 font-mono text-sm font-semibold text-primary">
-            {formatBytes(edge.total_bytes)}
+            {formatBytes(combinedTotal)}
           </div>
         </div>
         <div className="rounded-lg border border-subtle bg-surface-subtle/60 p-2.5">
           <div className="text-[10px] uppercase tracking-wider text-muted">Flows</div>
           <div className="mt-0.5 font-mono text-sm font-semibold text-primary">
-            {edge.flow_count.toLocaleString()}
+            {combinedFlows.toLocaleString()}
           </div>
         </div>
       </div>
+
+      {reverseEdge && (
+        <div className="space-y-1.5 rounded-lg border border-subtle bg-surface-subtle/60 p-2.5">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+            Direction Breakdown
+          </div>
+          <div className="flex items-center justify-between font-mono text-[11px]">
+            <span className="truncate text-secondary">
+              {edge.src_alias || edge.src_ip} → {edge.dst_alias || edge.dst_ip}
+            </span>
+            <span className="shrink-0 font-semibold text-primary">
+              {formatBytes(edge.total_bytes)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between font-mono text-[11px]">
+            <span className="truncate text-secondary">
+              {reverseEdge.src_alias || reverseEdge.src_ip} →{" "}
+              {reverseEdge.dst_alias || reverseEdge.dst_ip}
+            </span>
+            <span className="shrink-0 font-semibold text-primary">
+              {formatBytes(reverseEdge.total_bytes)}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Protocols */}
       <div className="space-y-2">
         <div className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
           Protocols Observed
         </div>
-        {edge.protocols.length === 0 ? (
+        {mergedProtocols.length === 0 ? (
           <div className="text-xs text-muted">No protocol tags recorded.</div>
         ) : (
           <div className="flex flex-wrap gap-1.5">
-            {edge.protocols.map((proto) => (
+            {mergedProtocols.map((proto) => (
               <span
                 key={proto}
                 className="rounded border border-subtle bg-surface-subtle px-2 py-0.5 font-mono text-[11px] text-secondary"
@@ -837,12 +1026,14 @@ function EdgeInspector({
 function DefaultInspector({
   nodes,
   topEdges,
+  transitByIp,
   loading,
   onSelectNode,
   onSelectEdge,
 }: {
   nodes: TopologyNode[];
   topEdges: TopologyEdge[];
+  transitByIp: Map<string, TransitSummary>;
   loading: boolean;
   onSelectNode: (ip: string) => void;
   onSelectEdge: (edgeKey: string) => void;
@@ -909,9 +1100,20 @@ function DefaultInspector({
                         </div>
                       </div>
                       <div className="shrink-0 text-right">
-                        <div className="font-mono text-[11px] font-semibold text-primary">
-                          {formatBytes(node.total_bytes)}
-                        </div>
+                        {(() => {
+                          const transitBytes = transitByIp.get(node.ip)?.bytes ?? 0;
+                          const displayBytes = node.total_bytes + transitBytes;
+                          return (
+                            <div className="font-mono text-[11px] font-semibold text-primary">
+                              {formatBytes(displayBytes)}
+                              {transitBytes > 0 && node.total_bytes === 0 && (
+                                <span className="ml-1 text-[9px] font-normal text-sky-600 dark:text-sky-400">
+                                  transit
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                         <span
                           className={`inline-block rounded-full border px-1.5 py-0 text-[9px] font-medium ${badge.classes}`}
                         >

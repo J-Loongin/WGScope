@@ -713,6 +713,7 @@ Response `200`:
 ```
 Notes:
 - `role` is `"hub"` for the `wg0` interface host IP, `"peer"` for configured WireGuard peers, and `"external"` for any other observed IP in `flow_records`.
+- `is_broadcast` is `true` for `external` nodes matching `255.255.255.255`, `224.0.0.0/4` multicast, or the broadcast address of the WireGuard subnet / any active `routed_subnets` (`false` otherwise).
 - `routed_subnets` lists the IPv4 CIDRs advertised by a peer (`[]` on `hub` and `external`).
 - When an `external` IP falls within an enabled peer's `routed_subnets`, `routed_via_ip`, `routed_via_alias`, and `routed_via_subnet` identify the longest-prefix-matching gateway peer (`null` otherwise).
 - `protocols` lists distinct `"PROTO:PORT"` (or `"ICMP"` / `"OTHER"`) strings ordered by total bytes descending (capped at top 8).

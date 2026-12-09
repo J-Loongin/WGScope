@@ -713,6 +713,7 @@ pub struct TopologyNode {
     pub peer_id: Option<String>,
     pub online: bool,
     pub enabled: bool,
+    pub is_broadcast: bool,
     pub routed_subnets: Vec<String>,
     pub routed_via_ip: Option<String>,
     pub routed_via_alias: Option<String>,
@@ -721,6 +722,67 @@ pub struct TopologyNode {
     pub bytes_recv: i64,
     pub total_bytes: i64,
     pub flow_count: i64,
+}
+
+fn is_broadcast_or_multicast(
+    ip_str: &str,
+    hub_net: Option<ipnet::Ipv4Net>,
+    subnet_routes: &[(ipnet::Ipv4Net, String, String, String)],
+) -> bool {
+    let Ok(addr) = ip_str.parse::<Ipv4Addr>() else {
+        return false;
+    };
+    if addr.is_broadcast() || addr.is_multicast() {
+        return true;
+    }
+    if hub_net.is_some_and(|n| n.prefix_len() <= 30 && addr == n.broadcast()) {
+        return true;
+    }
+    subnet_routes
+        .iter()
+        .any(|(n, _, _, _)| n.prefix_len() <= 30 && addr == n.broadcast())
+}
+
+fn insert_or_update_topology_external(
+    nodes_map: &mut HashMap<String, TopologyNode>,
+    ip: &str,
+    alias_snapshot: &str,
+    bytes_sent: i64,
+    bytes_recv: i64,
+    row_total: i64,
+    flow_count: i64,
+    resolver: &FlowEndpointResolver,
+    hub_net: Option<ipnet::Ipv4Net>,
+) {
+    let node = nodes_map.entry(ip.to_string()).or_insert_with(|| {
+        let alias = resolver.resolve_alias(ip, alias_snapshot);
+        let (routed_via_ip, routed_via_alias, routed_via_subnet) = resolver.match_routed_via(ip);
+        let is_broadcast = is_broadcast_or_multicast(ip, hub_net, &resolver.subnet_routes);
+        TopologyNode {
+            ip: ip.to_string(),
+            alias,
+            role: "external",
+            peer_id: None,
+            online: false,
+            enabled: false,
+            is_broadcast,
+            routed_subnets: Vec::new(),
+            routed_via_ip,
+            routed_via_alias,
+            routed_via_subnet,
+            bytes_sent: 0,
+            bytes_recv: 0,
+            total_bytes: 0,
+            flow_count: 0,
+        }
+    });
+    if node.alias.is_empty() && !alias_snapshot.is_empty() {
+        node.alias = alias_snapshot.to_string();
+    }
+    node.bytes_sent = node.bytes_sent.saturating_add(bytes_sent);
+    node.bytes_recv = node.bytes_recv.saturating_add(bytes_recv);
+    node.total_bytes = node.total_bytes.saturating_add(row_total);
+    node.flow_count = node.flow_count.saturating_add(flow_count);
 }
 
 #[derive(Serialize)]
@@ -785,6 +847,11 @@ pub async fn get_flow_topology(
     };
 
     let resolver = FlowEndpointResolver::from_data(&iface, &peers, &ip_aliases);
+    let hub_net = if iface.configured {
+        iface.address_cidr.parse::<ipnet::Ipv4Net>().ok()
+    } else {
+        None
+    };
 
     let mut nodes_map: HashMap<String, TopologyNode> = HashMap::new();
 
@@ -805,6 +872,7 @@ pub async fn get_flow_topology(
                     peer_id: None,
                     online: hub_online,
                     enabled: true,
+                    is_broadcast: false,
                     routed_subnets: Vec::new(),
                     routed_via_ip: None,
                     routed_via_alias: None,
@@ -836,6 +904,7 @@ pub async fn get_flow_topology(
                 peer_id: Some(peer.id.clone()),
                 online: dto.runtime.online,
                 enabled: peer.enabled,
+                is_broadcast: false,
                 routed_subnets: peer_subnets,
                 routed_via_ip: None,
                 routed_via_alias: None,
@@ -869,64 +938,30 @@ pub async fn get_flow_topology(
     for row in rows {
         let row_total = row.bytes_sent.saturating_add(row.bytes_recv);
 
-        let src_node = nodes_map.entry(row.src_ip.clone()).or_insert_with(|| {
-            let alias = resolver.resolve_alias(&row.src_ip, &row.src_alias_snapshot);
-            let (routed_via_ip, routed_via_alias, routed_via_subnet) =
-                resolver.match_routed_via(&row.src_ip);
-            TopologyNode {
-                ip: row.src_ip.clone(),
-                alias,
-                role: "external",
-                peer_id: None,
-                online: false,
-                enabled: false,
-                routed_subnets: Vec::new(),
-                routed_via_ip,
-                routed_via_alias,
-                routed_via_subnet,
-                bytes_sent: 0,
-                bytes_recv: 0,
-                total_bytes: 0,
-                flow_count: 0,
-            }
-        });
-        if src_node.alias.is_empty() && !row.src_alias_snapshot.is_empty() {
-            src_node.alias = row.src_alias_snapshot.clone();
-        }
-        src_node.bytes_sent = src_node.bytes_sent.saturating_add(row.bytes_sent);
-        src_node.bytes_recv = src_node.bytes_recv.saturating_add(row.bytes_recv);
-        src_node.total_bytes = src_node.total_bytes.saturating_add(row_total);
-        src_node.flow_count = src_node.flow_count.saturating_add(row.flow_count);
+        insert_or_update_topology_external(
+            &mut nodes_map,
+            &row.src_ip,
+            &row.src_alias_snapshot,
+            row.bytes_sent,
+            row.bytes_recv,
+            row_total,
+            row.flow_count,
+            &resolver,
+            hub_net,
+        );
 
         if row.dst_ip != row.src_ip {
-            let dst_node = nodes_map.entry(row.dst_ip.clone()).or_insert_with(|| {
-                let alias = resolver.resolve_alias(&row.dst_ip, &row.dst_alias_snapshot);
-                let (routed_via_ip, routed_via_alias, routed_via_subnet) =
-                    resolver.match_routed_via(&row.dst_ip);
-                TopologyNode {
-                    ip: row.dst_ip.clone(),
-                    alias,
-                    role: "external",
-                    peer_id: None,
-                    online: false,
-                    enabled: false,
-                    routed_subnets: Vec::new(),
-                    routed_via_ip,
-                    routed_via_alias,
-                    routed_via_subnet,
-                    bytes_sent: 0,
-                    bytes_recv: 0,
-                    total_bytes: 0,
-                    flow_count: 0,
-                }
-            });
-            if dst_node.alias.is_empty() && !row.dst_alias_snapshot.is_empty() {
-                dst_node.alias = row.dst_alias_snapshot.clone();
-            }
-            dst_node.bytes_sent = dst_node.bytes_sent.saturating_add(row.bytes_recv);
-            dst_node.bytes_recv = dst_node.bytes_recv.saturating_add(row.bytes_sent);
-            dst_node.total_bytes = dst_node.total_bytes.saturating_add(row_total);
-            dst_node.flow_count = dst_node.flow_count.saturating_add(row.flow_count);
+            insert_or_update_topology_external(
+                &mut nodes_map,
+                &row.dst_ip,
+                &row.dst_alias_snapshot,
+                row.bytes_recv,
+                row.bytes_sent,
+                row_total,
+                row.flow_count,
+                &resolver,
+                hub_net,
+            );
         }
 
         let proto_label = match row.proto.as_str() {

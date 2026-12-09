@@ -405,6 +405,7 @@ export interface TopologyNode {
   peer_id: string | null;
   online: boolean;
   enabled: boolean;
+  is_broadcast: boolean;
   routed_subnets: string[];
   routed_via_ip: string | null;
   routed_via_alias: string | null;

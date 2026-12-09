@@ -2156,6 +2156,18 @@ async fn phase4_subnet_router_and_outbound_nat() {
         first_seen_ns: now_ns - 1_000_000_000,
         last_seen_ns: now_ns,
     });
+    t.flows.push_delta(RawFlowDelta {
+        src_ip: u32::from(std::net::Ipv4Addr::new(10, 88, 0, 3)),
+        dst_ip: u32::from(std::net::Ipv4Addr::new(10, 88, 0, 255)),
+        src_port: 138,
+        dst_port: 138,
+        proto: 17,
+        direction: 0,
+        delta_bytes: 256,
+        delta_packets: 1,
+        first_seen_ns: now_ns - 1_000_000_000,
+        last_seen_ns: now_ns,
+    });
     let deltas = t.flows.drain_deltas().unwrap();
     flush_deltas_to_db(&t.pool, deltas, now).await.unwrap();
 
@@ -2171,14 +2183,22 @@ async fn phase4_subnet_router_and_outbound_nat() {
     let topo_nodes = topo_json["nodes"].as_array().unwrap();
     let gw_node = topo_nodes.iter().find(|n| n["ip"] == "10.88.0.2").unwrap();
     assert_eq!(gw_node["routed_subnets"], json!(["192.168.10.0/24"]));
+    assert_eq!(gw_node["is_broadcast"], false);
     let lan_node = topo_nodes
         .iter()
         .find(|n| n["ip"] == "192.168.10.42")
         .unwrap();
     assert_eq!(lan_node["role"], "external");
+    assert_eq!(lan_node["is_broadcast"], false);
     assert_eq!(lan_node["routed_via_ip"], "10.88.0.2");
     assert_eq!(lan_node["routed_via_alias"], "office-gw");
     assert_eq!(lan_node["routed_via_subnet"], "192.168.10.0/24");
+    let bcast_node = topo_nodes
+        .iter()
+        .find(|n| n["ip"] == "10.88.0.255")
+        .unwrap();
+    assert_eq!(bcast_node["role"], "external");
+    assert_eq!(bcast_node["is_broadcast"], true);
 
     // Flow Audit & Summary attribute routed LAN endpoints and include peer routed_subnets when filtering
     let (st, _, flows_by_peer) = send(
