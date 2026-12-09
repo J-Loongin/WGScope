@@ -217,7 +217,7 @@ export function FlowsPage({
   onClearNodeFilter,
   onClearEdgeFilter,
 }: FlowsPageProps) {
-  const [range, setRange] = useState<FlowRange>("1h");
+  const [range, setRange] = useState<FlowRange>("24h");
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [protoFilter, setProtoFilter] = useState<FlowProtoFilter>("all");
@@ -260,7 +260,7 @@ export function FlowsPage({
         setRefreshing(true);
       }
 
-      const rangeConfig = RANGE_OPTIONS.find((item) => item.value === range) ?? RANGE_OPTIONS[1];
+      const rangeConfig = RANGE_OPTIONS.find((item) => item.value === range) ?? RANGE_OPTIONS[3];
       const fromIso = new Date(Date.now() - rangeConfig.ms).toISOString();
 
       const trimmedPort = portInput.trim();

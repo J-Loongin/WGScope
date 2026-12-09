@@ -147,7 +147,7 @@ function NodeRoleIcon({ node }: { node: TopologyNode }) {
 }
 
 export function TopologyPage({ onViewFlowsForNode, onViewFlowsForEdge }: TopologyPageProps) {
-  const [range, setRange] = useState<FlowRange>("1h");
+  const [range, setRange] = useState<FlowRange>("24h");
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [showBroadcast, setShowBroadcast] = useState(false);
   const [selectedIp, setSelectedIp] = useState<string | null>(null);
